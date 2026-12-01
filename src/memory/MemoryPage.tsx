@@ -1,19 +1,21 @@
-import { Brain, Plus, Upload, X } from 'lucide-react';
+import { Brain, FileArchive, Plus, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { handleCandidates, normalizeHandle } from '../../shared/handles.ts';
 import { ENTITY_TYPES } from '../../shared/platforms.ts';
-import type { Entity, EntityType } from '../../shared/types.ts';
+import type { Entity, EntityKitImport, EntityType } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
+import { useCan } from '../lib/auth.ts';
 import { cx } from '../lib/format.ts';
 import { refreshApp, useApp } from '../lib/queries.ts';
-import { attempt } from '../lib/store.ts';
+import { attempt, toast } from '../lib/store.ts';
 import { ACCEPT_ATTR, filesFromDrop, hasFiles, mediaFiles, uploadFiles } from '../library/upload.ts';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Avatar, Empty, Field, PageHeader, Segmented, Spinner, TabBar } from '../ui/kit.tsx';
 import { NotesPanel } from './NotesPanel.tsx';
+import { PromptsPanel, usePrompts } from '../studio/PromptLibrary.tsx';
 
-type Tab = EntityType | 'notes';
+type Tab = EntityType | 'notes' | 'prompts';
 
 const EMPTY_COPY: Record<EntityType, { title: string; body: string; cta: string }> = {
   person: {
@@ -252,32 +254,97 @@ export function EntityCreateDialog({ type: initialType, initialName, open, onClo
   );
 }
 
+/** Başka bir Bellek'ten dışa aktarılmış kaydı (.zip) açar; her zaman yeni bir kayıt oluşturur. */
+function ImportButton() {
+  const navigate = useNavigate();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  const run = async (file: File) => {
+    setBusy(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const response = await fetch('/api/entities/import', { method: 'POST', body: form });
+      const body = (await response.json().catch(() => ({}))) as Partial<EntityKitImport> & { error?: string };
+      if (!response.ok || !body.entity) throw new Error(body.error ?? 'İçe aktarılamadı.');
+      await refreshApp();
+      const parts = [`${body.files ?? 0} dosya`, `${body.memories ?? 0} not`];
+      const notes = [
+        body.renamed ? 'Aynı adlı bir kayıt olduğu için adın sonuna sayı eklendi.' : '',
+        body.skipped ? `${body.skipped} dosya okunamadı.` : '',
+      ].filter(Boolean).join(' ');
+      toast(`“${body.entity.name}” içe aktarıldı: ${parts.join(', ')}.${notes ? ` ${notes}` : ''}`, 'ok');
+      navigate(`/hafiza/${body.entity.id}`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'İçe aktarılamadı.', 'error');
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = '';
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn-outline"
+        disabled={busy}
+        title="Başka bir Bellek'ten “Dışa aktar” ile alınmış bir kaydı (.zip) açın"
+        onClick={() => input.current?.click()}
+      >
+        {busy ? <Spinner className="!h-4 !w-4" /> : <FileArchive />} İçe aktar
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept=".zip,application/zip"
+        className="hidden"
+        aria-hidden
+        tabIndex={-1}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) void run(file);
+        }}
+      />
+    </>
+  );
+}
+
 export function MemoryPage() {
   const app = useApp();
   const [params, setParams] = useSearchParams();
   const requested = params.get('yeni') as EntityType | null;
   const tabParam = params.get('sekme');
-  const tab: Tab = tabParam === 'notes' || ENTITY_TYPES.some((t) => t.id === tabParam) ? (tabParam as Tab) : requested ?? 'person';
+  const tab: Tab = tabParam === 'notes' || tabParam === 'prompts' || ENTITY_TYPES.some((t) => t.id === tabParam) ? (tabParam as Tab) : requested ?? 'person';
   const [creating, setCreating] = useState<EntityType | null>(null);
   const [prefillName, setPrefillName] = useState('');
 
+  const canCreate = useCan('memory.edit');
+  // İçe aktarma kütüphaneye dosya da ekler; yükleme yetkisi de gerekir.
+  const canLibrary = useCan('library.edit');
+  const canGenerate = useCan('studio.generate');
+  const canContent = useCan('content.edit');
+  const canImport = canCreate && (canLibrary || canGenerate || canContent);
   // Başka sayfalardan "?yeni=person&ad=…" ile gelindiğinde formu aç.
   useEffect(() => {
     if (requested && ENTITY_TYPES.some((t) => t.id === requested)) {
       setPrefillName(params.get('ad') ?? '');
-      setCreating(requested);
+      if (canCreate) setCreating(requested);
       const next = new URLSearchParams(params);
       next.delete('yeni');
       next.delete('ad');
       next.set('sekme', requested);
       setParams(next, { replace: true });
     }
-  }, [requested, params, setParams]);
+  }, [requested, params, setParams, canCreate]);
 
   const setTab = (value: Tab) => setParams(value === 'person' ? {} : { sekme: value }, { replace: true });
-  const entities = tab === 'notes' ? [] : app.entities.filter((e) => e.type === tab);
+  const listTab = tab === 'notes' || tab === 'prompts';
+  const entities = listTab ? [] : app.entities.filter((e) => e.type === tab);
   const countOf = (type: EntityType) => app.entities.filter((e) => e.type === type).length;
-  const activeType: EntityType = tab === 'notes' ? 'person' : tab;
+  const activeType: EntityType = tab === 'notes' || tab === 'prompts' ? 'person' : tab;
+  const prompts = usePrompts();
 
   return (
     <div className="flex h-full flex-col">
@@ -285,10 +352,13 @@ export function MemoryPage() {
         title="Hafıza"
         subtitle="Bellek'in tanıdığı herkes ve her şey. Burada ne varsa sohbette @ ile çağrılır."
         actions={
-          tab !== 'notes' && (
-            <button type="button" className="btn btn-primary" onClick={() => { setPrefillName(''); setCreating(activeType); }}>
-              <Plus /> {ENTITY_TYPES.find((t) => t.id === activeType)!.label} ekle
-            </button>
+          !listTab && canCreate && (
+            <>
+              {canImport && <ImportButton />}
+              <button type="button" className="btn btn-primary" onClick={() => { setPrefillName(''); setCreating(activeType); }}>
+                <Plus /> {ENTITY_TYPES.find((t) => t.id === activeType)!.label} ekle
+              </button>
+            </>
           )
         }
       >
@@ -298,6 +368,7 @@ export function MemoryPage() {
           tabs={[
             ...ENTITY_TYPES.map((t) => ({ value: t.id as Tab, label: t.plural, count: countOf(t.id) })),
             { value: 'notes' as Tab, label: 'Notlar', count: app.counts.memories },
+            { value: 'prompts' as Tab, label: 'İstemler', count: prompts.data?.length ?? 0 },
           ]}
         />
       </PageHeader>
@@ -306,6 +377,10 @@ export function MemoryPage() {
         {tab === 'notes' ? (
           <div className="mx-auto max-w-[46rem]">
             <NotesPanel />
+          </div>
+        ) : tab === 'prompts' ? (
+          <div className="mx-auto max-w-[46rem]">
+            <PromptsPanel />
           </div>
         ) : entities.length ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(15.5rem,1fr))] gap-4">
@@ -319,9 +394,11 @@ export function MemoryPage() {
             title={EMPTY_COPY[activeType].title}
             body={EMPTY_COPY[activeType].body}
             action={
-              <button type="button" className="btn btn-primary" onClick={() => setCreating(activeType)}>
-                <Plus /> {EMPTY_COPY[activeType].cta}
-              </button>
+              canCreate && (
+                <button type="button" className="btn btn-primary" onClick={() => setCreating(activeType)}>
+                  <Plus /> {EMPTY_COPY[activeType].cta}
+                </button>
+              )
             }
           />
         )}

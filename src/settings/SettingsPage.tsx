@@ -1,6 +1,6 @@
 import {
   Archive, Bot, Database, Download, FolderOpen, Gauge, HardDriveDownload, RotateCcw, ShieldAlert, ShieldCheck,
-  SlidersHorizontal, Trash2, Upload, UserRound, Users,
+  SlidersHorizontal, Trash2, Upload, UserRound, Users, Webhook,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, useParams } from 'react-router';
@@ -14,6 +14,7 @@ import { attempt, confirmDialog, toast, useUI, type Theme } from '../lib/store.t
 import { Empty, Notice, PageHeader, Segmented, SettingRow, Spinner, Switch, UserAvatar } from '../ui/kit.tsx';
 import { useCan } from '../lib/auth.ts';
 import { AccountSection } from './Account.tsx';
+import { IntegrationsSection } from './Integrations.tsx';
 import { ProvidersSection } from './Providers.tsx';
 import { TeamSection } from './Team.tsx';
 
@@ -25,6 +26,7 @@ const SECTIONS: { id: string; label: string; icon: typeof Bot; needs?: Permissio
   { id: 'veri', label: 'Veri ve yedekleme', icon: Database, needs: 'data.manage' },
   { id: 'cop', label: 'Çöp kutusu', icon: Trash2, needs: 'trash.manage' },
   { id: 'kullanim', label: 'Kullanım', icon: Gauge, needs: 'usage.view' },
+  { id: 'entegrasyonlar', label: 'Entegrasyonlar', icon: Webhook, needs: 'settings.manage' },
   { id: 'hesap', label: 'Hesabım', icon: UserRound },
 ];
 
@@ -759,6 +761,7 @@ export default function SettingsPage() {
           {active.id === 'veri' && <DataSection />}
           {active.id === 'cop' && <TrashSection />}
           {active.id === 'kullanim' && <UsageSection />}
+          {active.id === 'entegrasyonlar' && <IntegrationsSection />}
         </div>
       </div>
     </div>

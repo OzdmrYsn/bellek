@@ -1,14 +1,18 @@
-import { Clapperboard, Heart, Images, Search, Trash2, Upload, UserPlus, X } from 'lucide-react';
+import { Clapperboard, Copy, FolderMinus, PackageOpen, Heart, Images, MoreHorizontal, Search, Trash2, Upload, UserPlus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api } from '../lib/api.ts';
 import { cx } from '../lib/format.ts';
-import { invalidateAssets, useApp, useAssets, type AssetFilter } from '../lib/queries.ts';
+import { invalidateAssets, keys, queryClient, useApp, useAssets, type AssetFilter } from '../lib/queries.ts';
 import { attempt, toast, useUI } from '../lib/store.ts';
 import { can } from '../../shared/permissions.ts';
-import { Empty, PageHeader, PageLoader, Segmented, Spinner } from '../ui/kit.tsx';
+import { Empty, IconButton, PageHeader, PageLoader, Segmented, Spinner } from '../ui/kit.tsx';
+import { Menu } from '../ui/Popover.tsx';
 import { trashAssets } from './actions.ts';
 import { AssetTile } from './AssetTile.tsx';
+import { DuplicatesDialog } from './Similar.tsx';
+import { UnusedDialog } from './Unused.tsx';
+import { AddToCollection, CollectionBanner, CollectionDialog, useCollections } from './Collections.tsx';
 import { EntityPickerDialog } from './EntityPicker.tsx';
 import { MontageDialog } from './MontageDialog.tsx';
 import { ACCEPT_ATTR, filesFromDrop, hasFiles, mediaFiles, uploadFiles } from './upload.ts';
@@ -60,6 +64,12 @@ export function LibraryPage() {
   const tab = (TABS.find((t) => t.value === params.get('tur'))?.value ?? 'all') as Tab;
   const entity = params.get('varlik') ?? '';
   const member = params.get('uye') ?? '';
+  const collectionId = params.get('koleksiyon') ?? '';
+  const collections = useCollections();
+  const collection = collections.data?.find((item) => item.id === collectionId) ?? null;
+  const [newCollection, setNewCollection] = useState(false);
+  const [duplicates, setDuplicates] = useState(false);
+  const [unused, setUnused] = useState(false);
   const team = app.team.members;
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -86,9 +96,10 @@ export function LibraryPage() {
       favorite: tab === 'favorite',
       entity: entity || undefined,
       user: member || undefined,
+      collection: collectionId || undefined,
       q: search || undefined,
     }),
-    [tab, entity, member, search],
+    [tab, entity, member, collectionId, search],
   );
   const assets = useAssets(filter);
   const items = useMemo(() => assets.data?.pages.flatMap((page) => page.items) ?? [], [assets.data]);
@@ -141,6 +152,12 @@ export function LibraryPage() {
     }
   };
 
+  const canUpload = can(app.me, 'library.edit') || can(app.me, 'studio.generate') || can(app.me, 'content.edit');
+  const canLink = can(app.me, 'memory.edit');
+  const canMontage = can(app.me, 'studio.generate');
+  const canFavorite = can(app.me, 'library.edit');
+  const canDelete = can(app.me, 'library.delete');
+
   const upload = async (files: File[]) => {
     if (!files.length) return;
     setProgress(0);
@@ -159,13 +176,13 @@ export function LibraryPage() {
     setSelected([]);
   };
 
-  const filtered = tab !== 'all' || !!entity || !!member || !!search;
+  const filtered = tab !== 'all' || !!entity || !!member || !!collectionId || !!search;
 
   return (
     <div
       className="relative flex h-full flex-col"
       onDragEnter={(event) => {
-        if (!hasFiles(event)) return;
+        if (!canUpload || !hasFiles(event)) return;
         dragDepth.current++;
         setDragging(true);
       }}
@@ -173,9 +190,9 @@ export function LibraryPage() {
         dragDepth.current = Math.max(0, dragDepth.current - 1);
         if (!dragDepth.current) setDragging(false);
       }}
-      onDragOver={(event) => hasFiles(event) && event.preventDefault()}
+      onDragOver={(event) => canUpload && hasFiles(event) && event.preventDefault()}
       onDrop={(event) => {
-        if (!hasFiles(event)) return;
+        if (!canUpload || !hasFiles(event)) return;
         event.preventDefault();
         dragDepth.current = 0;
         setDragging(false);
@@ -188,10 +205,23 @@ export function LibraryPage() {
         actions={
           <>
             {montageJob && <MontageStatus key={montageJob} jobId={montageJob} onDone={() => setMontageJob(null)} />}
-            <button type="button" className="btn btn-primary" disabled={progress !== null} onClick={() => fileInput.current?.click()}>
-              {progress !== null ? <Spinner /> : <Upload />}
-              {progress !== null ? `Yükleniyor %${Math.round(progress * 100)}` : 'Yükle'}
-            </button>
+            <Menu
+              trigger={(props) => (
+                <IconButton label="Diğer" variant="outline" {...props}>
+                  <MoreHorizontal />
+                </IconButton>
+              )}
+              items={[
+                { label: 'Yinelenenleri bul', icon: <Copy />, onSelect: () => setDuplicates(true) },
+                { label: 'Kullanılmayanları bul', icon: <PackageOpen />, onSelect: () => setUnused(true), hidden: !canDelete },
+              ]}
+            />
+            {canUpload && (
+              <button type="button" className="btn btn-primary" disabled={progress !== null} onClick={() => fileInput.current?.click()}>
+                {progress !== null ? <Spinner /> : <Upload />}
+                {progress !== null ? `Yükleniyor %${Math.round(progress * 100)}` : 'Yükle'}
+              </button>
+            )}
             <input
               ref={fileInput}
               type="file"
@@ -221,6 +251,25 @@ export function LibraryPage() {
               </option>
             ))}
           </select>
+          {((collections.data?.length ?? 0) > 0 || canFavorite) && (
+            <select
+              className="input !h-8 !w-auto max-w-52 !text-[0.86rem]"
+              value={collectionId}
+              onChange={(event) => {
+                if (event.target.value === '__yeni') setNewCollection(true);
+                else setParam('koleksiyon', event.target.value);
+              }}
+              aria-label="Koleksiyona göre süz"
+            >
+              <option value="">Tüm koleksiyonlar</option>
+              {(collections.data ?? []).map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} ({item.assetCount})
+                </option>
+              ))}
+              {canFavorite && <option value="__yeni">＋ Yeni koleksiyon…</option>}
+            </select>
+          )}
           {team.length > 1 && (
             <select
               className="input !h-8 !w-auto max-w-44 !text-[0.86rem]"
@@ -250,6 +299,7 @@ export function LibraryPage() {
       </PageHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 max-md:px-4">
+        {collection && <CollectionBanner collection={collection} onClose={() => setParam('koleksiyon', '')} />}
         {assets.isLoading ? (
           <PageLoader />
         ) : items.length === 0 ? (
@@ -261,9 +311,11 @@ export function LibraryPage() {
               title="Kütüphaneniz boş"
               body="Kişilerin, ürünlerin ve logoların fotoğraflarını yükleyin. Sonra birkaçını seçip bir kişiye ya da markaya dönüştürerek sohbette @ ile çağırabilirsiniz."
               action={
-                <button type="button" className="btn btn-primary" onClick={() => fileInput.current?.click()}>
-                  <Upload /> Görsel yükle
-                </button>
+                canUpload && (
+                  <button type="button" className="btn btn-primary" onClick={() => fileInput.current?.click()}>
+                    <Upload /> Görsel yükle
+                  </button>
+                )
               }
             />
           )
@@ -293,18 +345,43 @@ export function LibraryPage() {
         <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-4" style={{ zIndex: 'var(--z-sticky)' }}>
           <div className="pop pointer-events-auto flex animate-rise flex-wrap items-center gap-1 !rounded-2xl py-1.5 pr-1.5 pl-4">
             <span className="mr-2 text-[0.9rem] font-medium">{selected.length} seçili</span>
-            <button type="button" className="btn btn-accent btn-sm" onClick={() => setPicker('new')}>
-              <UserPlus /> Kişiye dönüştür
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPicker('link')}>
-              Referansa ekle
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMontage(true)} title="Seçilenleri tek videoda birleştir">
-              <Clapperboard /> Montajla
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void bulk('favorite')}>
-              <Heart /> Favorile
-            </button>
+            {canLink && (
+              <>
+                <button type="button" className="btn btn-accent btn-sm" onClick={() => setPicker('new')}>
+                  <UserPlus /> Kişiye dönüştür
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPicker('link')}>
+                  Referansa ekle
+                </button>
+              </>
+            )}
+            {canMontage && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMontage(true)} title="Seçilenleri tek videoda birleştir">
+                <Clapperboard /> Montajla
+              </button>
+            )}
+            {canFavorite && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void bulk('favorite')}>
+                <Heart /> Favorile
+              </button>
+            )}
+            {canFavorite && <AddToCollection assetIds={selected} onDone={() => setSelected([])} />}
+            {canFavorite && collection && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() =>
+                  void attempt(() => api.post(`/api/collections/${collection.id}/assets/remove`, { assetIds: selected }), 'Koleksiyondan çıkarıldı.').then((done) => {
+                    if (!done) return;
+                    setSelected([]);
+                    void queryClient.invalidateQueries({ queryKey: keys.collections });
+                    void queryClient.invalidateQueries({ queryKey: ['assets'] });
+                  })
+                }
+              >
+                <FolderMinus /> Koleksiyondan çıkar
+              </button>
+            )}
             {can(app.me, 'library.delete') && (
               <button
                 type="button"
@@ -337,6 +414,11 @@ export function LibraryPage() {
           <p className="mt-2 text-lg font-semibold">Kütüphaneye eklemek için bırakın</p>
         </div>
       </div>
+
+      <CollectionDialog open={newCollection} onClose={() => setNewCollection(false)} onCreated={(created) => setParam('koleksiyon', created.id)} />
+
+      <DuplicatesDialog open={duplicates} onClose={() => setDuplicates(false)} />
+      <UnusedDialog open={unused} onClose={() => setUnused(false)} />
 
       <MontageDialog
         open={montage}

@@ -8,12 +8,14 @@ import yauzl from 'yauzl';
 import type { BackupFile, BackupStatus } from '../shared/types.ts';
 import { APP_VERSION, DATA_DIR, paths } from './config.ts';
 import { closeDb, integrityCheck, openDb, schemaVersion, snapshotTo } from './db.ts';
+import { reportSafety } from './notifications.ts';
 import { forgetAccessCache } from './access.ts';
 import { emit } from './events.ts';
 import { Invalid } from './repo/entities.ts';
 import { restoreAccounts, snapshotAccounts } from './repo/teams.ts';
 import { getSettings, readSetting, writeSetting } from './settings.ts';
-import { dirSize } from './storage.ts';
+import { dirSize, hashSource } from './storage.ts';
+import { backfillHashes } from './media/phash.ts';
 
 // Üç katmanlı koruma:
 //  1. Veritabanının zamanlanmış anlık kopyaları (aynı diskte, hızlı geri dönüş).
@@ -127,13 +129,17 @@ export function runBackup(reason: keyof typeof REASONS | string = 'manuel'): Pro
     try {
       await mirror(file);
       if (getSettings().backup.mirrorDir.trim()) writeSetting('backup.mirror', { at, error: null });
+      reportSafety('mirror', null);
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       writeSetting('backup.mirror', {
         at: readSetting<{ at: string | null }>('backup.mirror', { at: null }).at,
-        error: error instanceof Error ? error.message : String(error),
+        error: message,
       });
+      reportSafety('mirror', message);
     }
     await prune();
+    reportSafety('backup', null);
     emit({ type: 'backup.done', at });
     const stat = await fsp.stat(file);
     return { name, size: stat.size, createdAt: at, reason: describe(name) };
@@ -173,14 +179,19 @@ export async function backupStatus(): Promise<BackupStatus> {
 /** Açılışta bütünlüğü denetler, gerekiyorsa yedek alır ve zamanlayıcıyı kurar. */
 export function startBackupScheduler(): void {
   integrity = integrityCheck() ? 'ok' : 'error';
+  reportSafety('integrity', integrity === 'error' ? 'Açılıştaki denetim veritabanında bozukluk buldu.' : null);
+  const failed = (error: unknown) => {
+    console.error('[yedek] yedek alınamadı:', error);
+    reportSafety('backup', error instanceof Error ? error.message : String(error));
+  };
   const due = (): boolean => {
     const last = lastBackupAt();
     const hours = getSettings().backup.intervalHours;
     return !last || Date.now() - new Date(last).getTime() >= hours * 3600000;
   };
-  if (due()) void runBackup('acilis').catch((error) => console.error('[yedek] açılış yedeği alınamadı:', error));
+  if (due()) void runBackup('acilis').catch(failed);
   const timer = setInterval(() => {
-    if (due()) void runBackup('otomatik').catch((error) => console.error('[yedek] otomatik yedek alınamadı:', error));
+    if (due()) void runBackup('otomatik').catch(failed);
   }, 10 * 60000);
   timer.unref();
 }
@@ -223,6 +234,8 @@ async function swapDatabase(source: string, reason: string): Promise<void> {
     restoreAccounts(accounts);
     forgetAccessCache();
     integrity = integrityCheck() ? 'ok' : 'error';
+    // Eski bir yedekte parmak izleri eksik olabilir; arka planda yeniden doldurulur.
+    void backfillHashes(hashSource).catch((error) => console.error('[benzerlik izi]', error));
   }
 }
 
@@ -246,6 +259,10 @@ export async function exportArchive(output: Writable): Promise<void> {
     output.on('error', reject);
   });
   archive.pipe(output);
+  // İndirme yarıda kesilirse arşiv durdurulur ve geçici kopya silinir.
+  output.on('close', () => {
+    if (!(output as Writable & { writableFinished?: boolean }).writableFinished) archive.abort();
+  });
   archive.append(
     JSON.stringify({ app: 'Bellek', version: APP_VERSION, schema: schemaVersion(), exportedAt: new Date().toISOString() }, null, 2),
     { name: 'manifest.json' },
@@ -254,7 +271,7 @@ export async function exportArchive(output: Writable): Promise<void> {
   // Görseller ve videolar zaten sıkıştırılmıştır; yeniden sıkıştırmak yalnızca zaman kaybettirir.
   archive.directory(paths.media, 'media', (entry) => ({ ...entry, store: true }));
   try {
-    await archive.finalize();
+    void archive.finalize().catch(() => undefined);
     await done;
   } finally {
     await fsp.rm(snapshot, { force: true });

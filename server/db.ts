@@ -295,6 +295,154 @@ const MIGRATIONS: string[] = [
   UPDATE assets SET user_id = (SELECT id FROM users LIMIT 1) WHERE user_id IS NULL AND (SELECT COUNT(*) FROM users) = 1;
   UPDATE usage_log SET user_id = (SELECT id FROM users LIMIT 1) WHERE user_id IS NULL AND (SELECT COUNT(*) FROM users) = 1;
   `,
+  // v5 — kişiye özel bildirimler ve yayın zamanı gelen gönderilerin bir kez duyurulması.
+  `
+  CREATE TABLE notifications (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    link TEXT,
+    created_at TEXT NOT NULL,
+    read_at TEXT
+  );
+  CREATE INDEX notifications_user ON notifications(user_id, created_at DESC);
+
+  -- Hangi yayın zamanı için duyuru yapıldı; tarih değişirse gönderi yeniden duyurulur.
+  ALTER TABLE posts ADD COLUMN due_announced TEXT;
+  `,
+  // v6 — takımın kayıtlı istemleri (istem kütüphanesi).
+  `
+  CREATE TABLE prompts (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'auto',
+    user_id TEXT,
+    use_count INTEGER NOT NULL DEFAULT 0,
+    last_used_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX prompts_usage ON prompts(use_count DESC, updated_at DESC);
+  `,
+  // v7 — gönderilerde takım içi yorumlar.
+  `
+  CREATE TABLE post_comments (
+    id TEXT PRIMARY KEY,
+    post_id TEXT NOT NULL,
+    user_id TEXT,
+    body TEXT NOT NULL,
+    mentions TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  );
+  CREATE INDEX post_comments_post ON post_comments(post_id, created_at);
+  `,
+  // v8 — kütüphane koleksiyonları. Bir dosya birden fazla koleksiyonda olabilir;
+  // koleksiyonu silmek dosyalara dokunmaz.
+  `
+  CREATE TABLE collections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    user_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE collection_assets (
+    collection_id TEXT NOT NULL,
+    asset_id TEXT NOT NULL,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (collection_id, asset_id)
+  );
+  CREATE INDEX collection_assets_asset ON collection_assets(asset_id);
+  `,
+  // v9 — algısal parmak izi: benzer ve neredeyse aynı görselleri bulmak için. Eski
+  // dosyalar açılışta arka planda doldurulur.
+  `
+  ALTER TABLE assets ADD COLUMN phash TEXT;
+  `,
+  // v10 — gönderi şablonları: tekrar eden biçimlerin (haftanın ürünü, müşteri yorumu…) iskeleti.
+  `
+  CREATE TABLE post_templates (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    data TEXT NOT NULL DEFAULT '{}',
+    user_id TEXT,
+    use_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  `,
+  // v11 — gönderinin sorumlusu: işi kimin bitireceği.
+  `
+  ALTER TABLE posts ADD COLUMN assignee_id TEXT;
+  CREATE INDEX posts_assignee ON posts(assignee_id);
+  `,
+  // v12 — kampanya onay bağlantısı: tek bağlantı, kampanyanın bütün gönderileri.
+  `
+  CREATE TABLE campaign_reviews (
+    token TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX campaign_reviews_campaign ON campaign_reviews(campaign_id);
+  `,
+  // v13 — kampanya onayının gönderi kayıtları kampanya bağlantısına bağlanır; gönderilerin kendi
+  // belirteçleri müşteriye hiç gitmez, bağlantı kapanınca erişim tek hamlede biter.
+  `
+  ALTER TABLE reviews ADD COLUMN campaign_token TEXT;
+  CREATE INDEX reviews_campaign ON reviews(campaign_token);
+  `,
+  // v14 — gönderinin yazı alanlarının sürüm geçmişi: başlık, metin, etiketler, görsel tarifi ve notların son 20 hâli.
+  // Aynı kişinin aynı sekmede art arda yazdıkları on dakikalık tek bir sürümde birleşir.
+  `
+  CREATE TABLE post_revisions (
+    id TEXT PRIMARY KEY,
+    post_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    caption TEXT NOT NULL DEFAULT '',
+    hashtags TEXT NOT NULL DEFAULT '[]',
+    image_prompt TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'edit',
+    user_id TEXT,
+    tab TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX post_revisions_post ON post_revisions(post_id, updated_at);
+  `,
+  // v15 — görsellerin alt metni (ekran okuyucular ve platformların erişilebilirlik alanı için).
+  `
+  ALTER TABLE assets ADD COLUMN alt_text TEXT NOT NULL DEFAULT '';
+  `,
+  // v16 — etiket setleri: sık kullanılan etiket grupları, isteğe bağlı olarak bir markaya ait.
+  `
+  CREATE TABLE hashtag_sets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '[]',
+    brand_id TEXT,
+    user_id TEXT,
+    use_count INTEGER NOT NULL DEFAULT 0,
+    last_used_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX hashtag_sets_brand ON hashtag_sets(brand_id);
+  `,
+  // v17 — bekleyen müşteri onayı için hatırlatmanın gönderildiği an (bir kez hatırlatılır).
+  `
+  ALTER TABLE reviews ADD COLUMN reminded_at TEXT;
+  `,
+  // v18 — üyenin kapattığı bildirim türleri (JSON dizi); güvenlik ve giriş uyarıları kapatılamaz.
+  `
+  ALTER TABLE users ADD COLUMN muted_notifications TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 function handle(): DatabaseSync {

@@ -8,16 +8,31 @@ interface TriggerProps {
   ref: (node: HTMLElement | null) => void;
   onClick: (event: React.MouseEvent) => void;
   'aria-expanded': boolean;
-  'aria-haspopup': 'dialog';
+  'aria-haspopup': 'dialog' | 'menu';
 }
 
 interface PopoverProps {
   trigger: (props: TriggerProps, open: boolean) => ReactNode;
-  children: (close: () => void) => ReactNode;
+  children: (close: (restoreFocus?: boolean) => void) => ReactNode;
   placement?: Placement;
   className?: string;
   onOpenChange?: (open: boolean) => void;
+  /** Ekran okuyucunun açılan yüzeye vereceği ad, ör. “Etiket setleri”. */
+  label?: string;
+  /** Menüde yüzey kendisi “dialog” değildir; içindeki `role="menu"` rolü taşır. */
+  menu?: boolean;
 }
+
+// Açılışta odaklanacak ilk öğe; sekme sırasından çıkarılmış (tabindex=-1) seçenekler atlanır.
+const FOCUSABLE = [
+  '[role="menuitem"]',
+  'button:not([disabled]):not([tabindex="-1"])',
+  'input:not([disabled]):not([tabindex="-1"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'a[href]',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
 
 /**
  * Tetikleyiciye yapışan açılır yüzey. Gövdeye taşınır ve sabit konumlanır;
@@ -25,7 +40,7 @@ interface PopoverProps {
  * İletişim kutularının (üst katman) içindeyken de görünsün diye en yakın
  * <dialog>'un içine yerleşir.
  */
-export function Popover({ trigger, children, placement = 'bottom-start', className, onOpenChange }: PopoverProps) {
+export function Popover({ trigger, children, placement = 'bottom-start', className, onOpenChange, label, menu }: PopoverProps) {
   const [open, setOpenState] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -38,7 +53,15 @@ export function Popover({ trigger, children, placement = 'bottom-start', classNa
     },
     [onOpenChange],
   );
-  const close = useCallback(() => setOpen(false), [setOpen]);
+  /**
+   * Kapatır. Seçimle, Esc ya da Tab ile kapanınca odak tetikleyiciye döner (klavyeyle
+   * çalışan kişi yerini kaybetmez); dışarı tıklanınca dönmez, sayfa kaymaz ve tıklama
+   * gittiği yere ulaşır.
+   */
+  const close = useCallback((restoreFocus = true) => {
+    if (restoreFocus && panel.current?.contains(document.activeElement)) anchor.current?.focus({ preventScroll: true });
+    setOpen(false);
+  }, [setOpen]);
 
   const position = useCallback(() => {
     const a = anchor.current?.getBoundingClientRect();
@@ -67,18 +90,32 @@ export function Popover({ trigger, children, placement = 'bottom-start', classNa
     position();
   }, [open, position]);
 
+  // Açılınca odak yüzeyin içine taşınır: yüzey sayfanın sonuna yerleştiği için Tab ile
+  // ulaşılamaz. Kendi odağını alan bir alan (autoFocus) varsa ona dokunulmaz.
+  useEffect(() => {
+    if (!open) return;
+    const frame = window.requestAnimationFrame(() => {
+      const root = panel.current;
+      if (!root || root.contains(document.activeElement)) return;
+      root.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (panel.current?.contains(target) || anchor.current?.contains(target)) return;
-      close();
+      close(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        // Bir pencerenin içindeki açılır yüzeyde Esc yalnızca yüzeyi kapatsın, pencereyi değil.
         event.stopPropagation();
-        close();
-        anchor.current?.focus();
+        event.preventDefault();
+        close(false);
+        anchor.current?.focus({ preventScroll: true });
       }
     };
     const onMove = () => position();
@@ -114,7 +151,7 @@ export function Popover({ trigger, children, placement = 'bottom-start', classNa
             setOpen(!open);
           },
           'aria-expanded': open,
-          'aria-haspopup': 'dialog',
+          'aria-haspopup': menu ? 'menu' : 'dialog',
         },
         open,
       )}
@@ -122,7 +159,8 @@ export function Popover({ trigger, children, placement = 'bottom-start', classNa
         createPortal(
           <div
             ref={panel}
-            role="dialog"
+            role={menu ? undefined : 'dialog'}
+            aria-label={menu ? undefined : label}
             style={{ position: 'fixed', zIndex: layer, ...style }}
             className={cx('pop animate-rise origin-top p-1.5', className)}
             onClick={(event) => event.stopPropagation()}
@@ -154,9 +192,30 @@ export function Menu({ trigger, items: all, placement = 'bottom-end' }: MenuProp
   const items = shown.filter((item, index) => item !== 'divider' || (index > 0 && index < shown.length - 1 && shown[index - 1] !== 'divider'));
   while (items[items.length - 1] === 'divider') items.pop();
   return (
-    <Popover trigger={trigger} placement={placement} className="min-w-44">
+    <Popover trigger={trigger} placement={placement} className="min-w-44" menu>
       {(close) => (
-        <div role="menu">
+        <div
+          role="menu"
+          onKeyDown={(event) => {
+            // Ok tuşlarıyla öğeler arasında dolaşılır; Tab menüyü kapatıp tetikleyiciye döner.
+            const entries = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+            const at = entries.indexOf(document.activeElement as HTMLElement);
+            const go = (index: number) => {
+              event.preventDefault();
+              // Sayfanın kendi ok tuşu kısayolları (ışık kutusu, tasarım) aynı tuşla çalışmasın.
+              event.stopPropagation();
+              entries[(index + entries.length) % entries.length]?.focus();
+            };
+            if (event.key === 'ArrowDown') go(at + 1);
+            else if (event.key === 'ArrowUp') go(at - 1);
+            else if (event.key === 'Home') go(0);
+            else if (event.key === 'End') go(entries.length - 1);
+            else if (event.key === 'Tab') {
+              event.preventDefault();
+              close();
+            }
+          }}
+        >
           {items.map((item, index) =>
             item === 'divider' ? (
               <div key={`d${index}`} className="my-1 border-t border-line" />

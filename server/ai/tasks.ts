@@ -8,15 +8,16 @@ import { generateText } from '../providers/index.ts';
 import { ProviderError, type ChatPart } from '../providers/types.ts';
 import { cleanHashtags, createCampaign, createPost, getPost, listPosts, updatePost } from '../repo/content.ts';
 import {
-  Invalid, NotFound, entityAssets, getEntity, getEntityByHandle, linkAssets, updateEntity,
+  Invalid, NotFound, entityAssets, getEntity, getEntityByHandle, linkAssets, listMemories, updateEntity,
 } from '../repo/entities.ts';
-import { pickModel, pickUtilityModel, type Resolved } from '../settings.ts';
+import { getSettings, pickModel, pickUtilityModel, type Resolved } from '../settings.ts';
 import { assetPayload, hydrateAssets, ingest } from '../storage.ts';
 import { readSite } from '../web/site.ts';
 import { extractActions, innerTag, looseJson, parseRefs } from './actions.ts';
 import { entityBrief, splitStoredPrompt, storedPrompt } from './context.ts';
+import { localChecks, localScore, type BrandCheck, type BrandCheckIssue } from '../../shared/brandcheck.ts';
 import {
-  BRAND_PROMPT, DETECT_PROMPT, ENHANCE_PROMPT, FAVORITES_PROMPT, HASHTAG_PROMPT, INSIGHTS_PROMPT, SLIDES_PROMPT,
+  ALT_TEXT_PROMPT, BRAND_CHECK_PROMPT, BRAND_PROMPT, DETECT_PROMPT, ENHANCE_PROMPT, FAVORITES_PROMPT, HASHTAG_PROMPT, INSIGHTS_PROMPT, SLIDES_PROMPT,
   campaignSystemPrompt, captionPrompt, planSystemPrompt, profilePrompt,
 } from './prompts.ts';
 
@@ -61,6 +62,27 @@ export async function generateProfile(entityId: string): Promise<Entity> {
   const profile = result.text.trim();
   if (!profile) throw new ProviderError('Model bir profil döndürmedi. Yeniden deneyin.');
   return updateEntity(entityId, { profile });
+}
+
+/** Gönderideki bir görsel için alt metin önerir; kaydetmez. */
+export async function suggestAltText(postId: string, assetId: string): Promise<string> {
+  const post = getPost(postId);
+  if (!post || post.deletedAt) throw new NotFound('Gönderi bulunamadı.');
+  const asset = post.assets.find((item) => item.id === assetId);
+  if (!asset) throw new NotFound('Bu görsel gönderide yok.');
+  if (asset.kind !== 'image') throw new Invalid('Alt metin önerisi yalnızca görseller için.');
+  const model = requireText(true);
+  const result = await generateText(model, {
+    system: ALT_TEXT_PROMPT,
+    messages: [{
+      role: 'user',
+      content: [...(await imageParts([assetId], 1024)), { type: 'text', text: `Post caption: ${post.caption.slice(0, 1500) || '(none)'}` }],
+    }],
+    effort: 'low',
+  });
+  const text = result.text.trim().replace(/^["“'«]+|["”'»]+$/g, '').trim().slice(0, 1000);
+  if (!text) throw new ProviderError('Model bir açıklama döndürmedi. Yeniden deneyin.');
+  return text;
 }
 
 /** Bir fotoğraftaki kişileri bulur; kutular görsele göre 0–1 aralığındadır. */
@@ -483,4 +505,141 @@ export async function importBrandSite(entityId: string, url: string): Promise<Si
     }
   }
   return { entity: getEntity(entityId)!, summary: { logo, colors: patch.colors?.length ?? 0, fonts: site.fonts, analyzed } };
+}
+
+// ───────────────────────── Marka uyum denetimi ─────────────────────────
+
+const SEVERITIES: BrandCheckIssue['severity'][] = ['high', 'medium', 'low'];
+
+/**
+ * Gönderi metnini markanın sesine, kurallarına ve platforma göre denetler. Yerel
+ * denetimler (uzunluk, etiket, emoji, yasaklı sözler) her zaman çalışır; bağlı bir
+ * metin modeli varsa ton ve kurallar için yapay zekâ görüşü de eklenir.
+ */
+export async function brandCheck(postId: string, draft?: { caption?: string; hashtags?: string[] | string }): Promise<BrandCheck> {
+  const post = getPost(postId);
+  if (!post) throw new NotFound('Gönderi bulunamadı.');
+  const caption = draft?.caption ?? post.caption;
+  const hashtags = draft?.hashtags !== undefined ? cleanHashtags(draft.hashtags) : post.hashtags;
+  const brand = post.brandId ? getEntity(post.brandId) ?? null : null;
+  const checks = localChecks({ caption, hashtags, platform: post.platform, brand });
+  const base: BrandCheck = {
+    score: localScore(checks),
+    verdict: '',
+    issues: [],
+    suggestion: null,
+    checks,
+    model: null,
+    checkedAt: new Date().toISOString(),
+  };
+  if (!caption.trim()) return { ...base, verdict: 'Denetlenecek bir metin yok.' };
+
+  const model = pickModel('text');
+  if (!model) {
+    return { ...base, verdict: 'Yalnızca kural denetimi yapıldı; ton denetimi için Ayarlar’dan bir metin modeli bağlayın.' };
+  }
+  const rules = listMemories({ enabledOnly: true })
+    .filter((memory) => !memory.entityId && (memory.category === 'rule' || memory.category === 'preference' || memory.category === 'style'))
+    .slice(0, 40)
+    .map((memory) => `- ${memory.content}`);
+  const instructions = getSettings().customInstructions.trim();
+  const material = [
+    postContext(post),
+    rules.length && `Team rules and preferences:\n${rules.join('\n')}`,
+    instructions && `Standing instructions:\n${instructions}`,
+    `Caption:\n${caption}`,
+    `Hashtags: ${hashtags.join(' ') || '(none)'}`,
+  ].filter(Boolean).join('\n\n');
+
+  const result = await generateText(model, {
+    system: BRAND_CHECK_PROMPT,
+    messages: [{ role: 'user', content: [{ type: 'text', text: material }] }],
+    effort: 'medium',
+  });
+  const parsed = looseJson<{ score?: unknown; verdict?: unknown; issues?: unknown; suggestion?: unknown }>(result.text);
+  if (!parsed || typeof parsed !== 'object') {
+    return { ...base, model: model.model.label, verdict: 'Model okunabilir bir değerlendirme döndürmedi; yalnızca kural denetimi gösteriliyor.' };
+  }
+  const issues = (Array.isArray(parsed.issues) ? parsed.issues : [])
+    .map((item: { severity?: unknown; text?: unknown; quote?: unknown }) => ({
+      severity: SEVERITIES.includes(item?.severity as BrandCheckIssue['severity']) ? (item.severity as BrandCheckIssue['severity']) : 'medium',
+      text: String(item?.text ?? '').trim(),
+      ...(typeof item?.quote === 'string' && item.quote.trim() ? { quote: item.quote.trim().slice(0, 200) } : {}),
+    }))
+    .filter((item) => item.text)
+    .slice(0, 8);
+  const aiScore = Number(parsed.score);
+  const suggestion = typeof parsed.suggestion === 'string' && parsed.suggestion.trim() && parsed.suggestion.trim() !== caption.trim()
+    ? parsed.suggestion.trim()
+    : null;
+  return {
+    ...base,
+    // Kesin kural ihlali yapay zekânın iyimser puanını aşağı çeker.
+    score: Number.isFinite(aiScore) ? Math.round(Math.min(Math.max(0, Math.min(100, aiScore)), base.score)) : base.score,
+    verdict: String(parsed.verdict ?? '').trim() || 'Değerlendirme tamamlandı.',
+    issues,
+    suggestion,
+    model: model.model.label,
+  };
+}
+
+// ───────────────────────── Çoğaltma ve uyarlama ─────────────────────────
+
+export interface DuplicateInput {
+  platform?: string;
+  format?: string;
+  /** Metni yapay zekâyla hedef platformun diline uyarla. */
+  adapt?: boolean;
+}
+
+/**
+ * Gönderinin taslak bir kopyasını açar: aynı marka, medya, görsel istemi ve kampanya.
+ * Başka bir platform seçilirse biçim o platforma geçer; `adapt` ile metin ve etiketler
+ * o platformun uzunluğuna, ritmine ve etiket alışkanlığına göre yeniden yazılır.
+ */
+export async function duplicatePost(postId: string, input: DuplicateInput): Promise<Post> {
+  const post = getPost(postId);
+  if (!post || post.deletedAt) throw new NotFound('Gönderi bulunamadı.');
+  const target = getPlatform(input.platform ?? post.platform);
+  const format = getFormat(target.id, input.format ?? (target.id === post.platform ? post.format : ''));
+  const samePlatform = target.id === post.platform;
+  let caption = post.caption;
+  let hashtags = post.hashtags;
+
+  if (input.adapt && !samePlatform && caption.trim()) {
+    const model = requireText();
+    const from = getPlatform(post.platform);
+    const result = await generateText(model, {
+      system: captionPrompt(
+        `Adapt this ${from.label} caption for ${target.label}: same message and facts, but the length, rhythm, line breaks, tone and call to action that work natively on ${target.label}. Stay within ${target.captionLimit} characters.`,
+      ),
+      messages: [{ role: 'user', content: [{ type: 'text', text: `${postContext({ ...post, platform: target.id })}\n\nCurrent caption:\n${caption}` }] }],
+      effort: 'medium',
+    });
+    caption = result.text.trim() || caption;
+    if (hashtags.length) {
+      const tags = await generateText(pickUtilityModel() ?? model, {
+        system: HASHTAG_PROMPT,
+        messages: [{ role: 'user', content: [{ type: 'text', text: `${postContext({ ...post, platform: target.id })}\n\nCaption:\n${caption}` }] }],
+        effort: 'low',
+      });
+      hashtags = cleanHashtags(tags.text);
+    }
+  }
+  hashtags = hashtags.slice(0, target.hashtagLimit);
+
+  return createPost({
+    brandId: post.brandId,
+    title: samePlatform ? `${post.title || 'Adsız gönderi'} (kopya)` : `${post.title || 'Adsız gönderi'} · ${target.label}`,
+    platform: target.id,
+    format: format.id,
+    caption,
+    hashtags,
+    assetIds: post.assetIds,
+    imagePrompt: post.imagePrompt,
+    status: 'draft',
+    notes: post.notes,
+    campaignId: post.campaignId,
+    data: { headline: post.data.headline, subline: post.data.subline, slides: post.data.slides },
+  });
 }

@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { getFormat, getPlatform } from '../../shared/platforms.ts';
 import type { Post } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
+import { useCan } from '../lib/auth.ts';
 import { copyText, cx, dateTime, shortDate } from '../lib/format.ts';
 import { attempt, toast, useUI } from '../lib/store.ts';
 import { PlatformBadge } from '../ui/kit.tsx';
@@ -27,6 +28,9 @@ export function generatePostImage(post: Post): Promise<unknown> {
 export function PostCard({ post }: { post: Post }) {
   const openLightbox = useUI((s) => s.openLightbox);
   const generating = usePostJobActive(post.id);
+  const canContent = useCan('content.edit');
+  const canGenerate = useCan('studio.generate');
+  const canAi = canContent && canGenerate;
   const platform = getPlatform(post.platform);
   const format = getFormat(post.platform, post.format);
   const cover = post.assets[0];
@@ -49,7 +53,7 @@ export function PostCard({ post }: { post: Post }) {
           >
             {generating ? (
               <span className="text-[0.8rem] font-medium text-ink-2">Görsel üretiliyor</span>
-            ) : post.imagePrompt ? (
+            ) : post.imagePrompt && canAi ? (
               <button type="button" className="btn btn-ghost btn-sm !h-auto flex-col !gap-1 !py-2" onClick={() => void generatePostImage(post)}>
                 <ImagePlus /> Görseli üret
               </button>

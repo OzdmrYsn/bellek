@@ -11,6 +11,7 @@ import { timeAgo, usd } from '../lib/format.ts';
 import { queryClient, useApp } from '../lib/queries.ts';
 import { attempt, toast } from '../lib/store.ts';
 import { Field, SettingRow, Spinner } from '../ui/kit.tsx';
+import { NotificationPrefs } from './NotificationPrefs.tsx';
 
 const sessionsKey = ['sessions'] as const;
 
@@ -174,6 +175,7 @@ export function AccountSection() {
     <>
       <Profile />
       <Password />
+      <NotificationPrefs />
       <Sessions />
       <section>
         <div className="divide-y divide-line border-y border-line">

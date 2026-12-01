@@ -1,5 +1,5 @@
 import {
-  ArrowLeft, Check, FolderOpen, MoreHorizontal, Pin, PinOff, Sparkles, Star, Trash2, Upload, X,
+  ArrowLeft, BookOpen, Check, FileArchive, FolderOpen, MoreHorizontal, Pin, PinOff, Sparkles, Star, Trash2, Upload, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -9,8 +9,10 @@ import type { EntityAsset, EntityAssetRole, EntityDetail } from '../../shared/ty
 import { api } from '../lib/api.ts';
 import { cx } from '../lib/format.ts';
 import { keys, queryClient, refreshApp, useEntity } from '../lib/queries.ts';
-import { attempt, pickAssets, toast, useUI } from '../lib/store.ts';
+import { attempt, pickAssets, useUI } from '../lib/store.ts';
 import { useCan } from '../lib/auth.ts';
+import { moveToTrash } from '../lib/trash.ts';
+import { BrandPosts } from './BrandPosts.tsx';
 import { AssetTile } from '../library/AssetTile.tsx';
 import { ACCEPT_ATTR, filesFromDrop, hasFiles, mediaFiles, uploadFiles } from '../library/upload.ts';
 import { Avatar, Empty, IconButton, Notice, PageLoader, Spinner } from '../ui/kit.tsx';
@@ -35,7 +37,7 @@ function Section({ title, hint, actions, children }: { title: string; hint?: Rea
   );
 }
 
-function AutosaveArea({ value, onSave, placeholder, rows = 4, label }: { value: string; onSave: (value: string) => Promise<unknown>; placeholder: string; rows?: number; label: string }) {
+function AutosaveArea({ value, onSave, placeholder, rows = 4, label, readOnly }: { value: string; onSave: (value: string) => Promise<unknown>; placeholder: string; rows?: number; label: string; readOnly?: boolean }) {
   const [text, setText] = useState(value);
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
   useEffect(() => setText(value), [value]);
@@ -45,7 +47,8 @@ function AutosaveArea({ value, onSave, placeholder, rows = 4, label }: { value: 
         className="input"
         rows={rows}
         aria-label={label}
-        placeholder={placeholder}
+        placeholder={readOnly ? '' : placeholder}
+        readOnly={readOnly}
         value={text}
         onChange={(event) => {
           setText(event.target.value);
@@ -68,8 +71,9 @@ function AutosaveArea({ value, onSave, placeholder, rows = 4, label }: { value: 
   );
 }
 
-function HandleEditor({ entity, onSaved }: { entity: EntityDetail; onSaved: (detail: EntityDetail) => void }) {
+function HandleEditor({ entity, onSaved, readOnly }: { entity: EntityDetail; onSaved: (detail: EntityDetail) => void; readOnly?: boolean }) {
   const [value, setValue] = useState(entity.handle);
+  if (readOnly) return <span className="mention">@{entity.handle}</span>;
   return (
     <Popover
       placement="bottom-start"
@@ -108,7 +112,7 @@ function HandleEditor({ entity, onSaved }: { entity: EntityDetail; onSaved: (det
   );
 }
 
-function ReferenceGrid({ entity, onChange }: { entity: EntityDetail; onChange: (detail: EntityDetail) => void }) {
+function ReferenceGrid({ entity, onChange, readOnly }: { entity: EntityDetail; onChange: (detail: EntityDetail) => void; readOnly?: boolean }) {
   const openLightbox = useUI((s) => s.openLightbox);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
@@ -137,7 +141,7 @@ function ReferenceGrid({ entity, onChange }: { entity: EntityDetail; onChange: (
         return (
           <div
             key={asset.id}
-            draggable
+            draggable={!readOnly}
             onDragStart={(event) => {
               setDragId(asset.id);
               event.dataTransfer.effectAllowed = 'move';
@@ -170,7 +174,7 @@ function ReferenceGrid({ entity, onChange }: { entity: EntityDetail; onChange: (
             {isBrand && !cover && (
               <span className="pointer-events-none absolute top-2 left-2 rounded-md bg-black/65 px-1.5 py-0.5 text-[0.7rem] font-medium text-white">{ROLE_LABEL[asset.role]}</span>
             )}
-            <div className="absolute top-1.5 right-1.5 opacity-0 transition-opacity group-focus-within/ref:opacity-100 group-hover/ref:opacity-100">
+            <div className={cx('absolute top-1.5 right-1.5 opacity-0 transition-opacity group-focus-within/ref:opacity-100 group-hover/ref:opacity-100', readOnly && 'hidden')}>
               <Menu
                 trigger={(props) => (
                   <button type="button" {...props} aria-label="Görsel seçenekleri" className="grid h-7 w-7 place-items-center rounded-md bg-black/65 text-white hover:bg-black/80">
@@ -210,6 +214,8 @@ export function EntityPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const canDelete = useCan('memory.delete');
+  const editable = useCan('memory.edit');
+  const canGenerate = useCan('studio.generate');
   const query = useEntity(id);
   const entity = query.data;
   const setPrefill = useUI((s) => s.setPrefill);
@@ -269,13 +275,11 @@ export function EntityPage() {
   };
 
   const remove = async () => {
-    await attempt(() => api.del(`/api/entities/${entity.id}`));
-    void refreshApp();
-    navigate('/hafiza');
-    toast(`${entity.name} çöp kutusuna taşındı.`, 'info', {
-      label: 'Geri al',
-      run: () => void api.post('/api/trash/restore', { kind: 'entity', id: entity.id }).then(refreshApp),
+    const moved = await moveToTrash({
+      kind: 'entity', id: entity.id, message: `${entity.name} çöp kutusuna taşındı.`,
+      remove: () => api.del(`/api/entities/${entity.id}`),
     });
+    if (moved) navigate('/hafiza');
   };
 
   const isPerson = entity.type === 'person';
@@ -286,13 +290,13 @@ export function EntityPage() {
     <div
       className="relative h-full overflow-y-auto"
       onDragOver={(event) => {
-        if (!hasFiles(event)) return;
+        if (!editable || !hasFiles(event)) return;
         event.preventDefault();
         setDropping(true);
       }}
       onDragLeave={(event) => event.currentTarget === event.target && setDropping(false)}
       onDrop={(event) => {
-        if (!hasFiles(event)) return;
+        if (!editable || !hasFiles(event)) return;
         event.preventDefault();
         setDropping(false);
         void addFiles(filesFromDrop(event));
@@ -307,30 +311,38 @@ export function EntityPage() {
           <Avatar entity={entity} size={76} />
           <div className="min-w-0 flex-1">
             <input
-              className="-mx-2 w-full max-w-[28rem] rounded-lg bg-transparent px-2 py-0.5 text-[1.75rem] leading-tight font-semibold tracking-[-0.02em] outline-none hover:bg-sunken focus:bg-sunken"
+              className={cx('-mx-2 w-full max-w-[28rem] rounded-lg bg-transparent px-2 py-0.5 text-[1.75rem] leading-tight font-semibold tracking-[-0.02em] outline-none', editable && 'hover:bg-sunken focus:bg-sunken')}
               aria-label="Ad"
+              readOnly={!editable}
               value={name}
               onChange={(event) => setName(event.target.value)}
               onBlur={() => name.trim() && name.trim() !== entity.name ? void patch({ name }) : setName(entity.name)}
               onKeyDown={(event) => event.key === 'Enter' && (event.target as HTMLInputElement).blur()}
             />
             <div className="mt-1 flex flex-wrap items-center gap-2 text-[0.88rem] text-ink-3">
-              <HandleEditor entity={entity} onSaved={apply} />
+              <HandleEditor entity={entity} onSaved={apply} readOnly={!editable} />
               <span>{entityTypeLabel(entity.type)}</span>
               {entity.pinned && <span className="inline-flex items-center gap-1"><Pin className="h-3 w-3" /> sabit</span>}
             </div>
           </div>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              className="btn btn-accent"
-              onClick={() => {
-                setPrefill({ text: `@${entity.handle} `, mode: isBrand ? 'post' : 'image' });
-                navigate('/');
-              }}
-            >
-              <Sparkles /> Bununla üret
-            </button>
+            {isBrand && (
+              <Link to={`/hafiza/${entity.id}/kilavuz`} className="btn btn-outline" title="Marka kitini yazdırılabilir tek sayfada görün">
+                <BookOpen /> Kılavuz
+              </Link>
+            )}
+            {canGenerate && (
+              <button
+                type="button"
+                className="btn btn-accent"
+                onClick={() => {
+                  setPrefill({ text: `@${entity.handle} `, mode: isBrand ? 'post' : 'image' });
+                  navigate('/');
+                }}
+              >
+                <Sparkles /> Bununla üret
+              </button>
+            )}
             <Menu
               trigger={(props) => (
                 <IconButton label="Diğer" variant="outline" {...props}>
@@ -338,7 +350,9 @@ export function EntityPage() {
                 </IconButton>
               )}
               items={[
-                { label: entity.pinned ? 'Sabitlemeyi kaldır' : 'Listenin başına sabitle', icon: entity.pinned ? <PinOff /> : <Pin />, onSelect: () => void patch({ pinned: !entity.pinned }) },
+                { label: entity.pinned ? 'Sabitlemeyi kaldır' : 'Listenin başına sabitle', icon: entity.pinned ? <PinOff /> : <Pin />, onSelect: () => void patch({ pinned: !entity.pinned }), hidden: !editable },
+                // Görselleri, rolleri, kapağı ve notlarıyla tek dosya; başka bir Bellek'te “İçe aktar” ile açılır.
+                { label: 'Dışa aktar (.zip)', icon: <FileArchive />, onSelect: () => window.location.assign(`/api/entities/${entity.id}/export`) },
                 'divider',
                 { label: 'Çöp kutusuna taşı', icon: <Trash2 />, danger: true, onSelect: () => void remove(), hidden: !canDelete },
               ]}
@@ -356,6 +370,7 @@ export function EntityPage() {
                 : 'Üretimlere bu görseller referans olarak eklenir. Sürükleyerek sıralayın.'
           }
           actions={
+            editable && (
             <>
               <button type="button" className="btn btn-outline btn-sm" onClick={addFromLibrary}>
                 <FolderOpen /> Kütüphaneden
@@ -375,6 +390,7 @@ export function EntityPage() {
                 }}
               />
             </>
+            )
           }
         >
           {imageCount ? (
@@ -386,8 +402,10 @@ export function EntityPage() {
                   </Notice>
                 </div>
               )}
-              <ReferenceGrid entity={entity} onChange={apply} />
+              <ReferenceGrid entity={entity} onChange={apply} readOnly={!editable} />
             </>
+          ) : !editable ? (
+            <p className="rounded-2xl bg-sunken px-5 py-8 text-center text-[0.93rem] text-ink-3">Henüz görsel eklenmemiş.</p>
           ) : (
             <button
               type="button"
@@ -405,7 +423,15 @@ export function EntityPage() {
 
         {isBrand && (
           <Section title="Marka kiti" hint="Burada yazan her şey, marka anıldığında ya da sohbete sabitlendiğinde modele iletilir.">
-            <BrandKit entity={entity} />
+            <fieldset disabled={!editable} className="m-0 min-w-0 border-0 p-0">
+              <BrandKit entity={entity} />
+            </fieldset>
+          </Section>
+        )}
+
+        {isBrand && (
+          <Section title="Gönderiler" hint="Bu markaya bağlı gönderilerin durumu ve son düzenlenenler.">
+            <BrandPosts brandId={entity.id} />
           </Section>
         )}
 
@@ -417,9 +443,11 @@ export function EntityPage() {
               : 'Görsellerden çıkarılan yazılı tarif; istem yazılırken kullanılır.'
           }
           actions={
-            <button type="button" className="btn btn-outline btn-sm" disabled={profiling || !imageCount} onClick={buildProfile}>
-              {profiling ? <Spinner /> : <Sparkles />} {entity.profile ? 'Yeniden çıkar' : 'Görsellerden çıkar'}
-            </button>
+            editable && canGenerate && (
+              <button type="button" className="btn btn-outline btn-sm" disabled={profiling || !imageCount} onClick={buildProfile}>
+                {profiling ? <Spinner /> : <Sparkles />} {entity.profile ? 'Yeniden çıkar' : 'Görsellerden çıkar'}
+              </button>
+            )
           }
         >
           <AutosaveArea
@@ -428,6 +456,7 @@ export function EntityPage() {
             rows={4}
             placeholder={isPerson ? 'Örn. Otuzlu yaşlarda, kısa koyu saçlı, hafif sakallı; genellikle koyu renk sade giyinir…' : 'Bu varlığın görsel özelliklerini anlatın ya da görsellerden otomatik çıkarın.'}
             onSave={(profile) => patch({ profile })}
+            readOnly={!editable}
           />
         </Section>
 
@@ -438,6 +467,7 @@ export function EntityPage() {
             rows={3}
             placeholder={isPerson ? 'Örn. Kurucu ortak. LinkedIn görsellerinde takım elbise, Instagram’da gündelik.' : 'Bu varlık hakkında bilinmesi gerekenler.'}
             onSave={(description) => patch({ description })}
+            readOnly={!editable}
           />
           <div className="mt-5">
             <NotesPanel entityId={entity.id} placeholder={`${entity.name} hakkında hatırlanacak bir kural ya da tercih`} />

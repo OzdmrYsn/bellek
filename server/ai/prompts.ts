@@ -105,6 +105,10 @@ These are the saved reference images for "${name}". Write a profile that an imag
 Write 60 to 110 words of plain prose in Turkish. No headings, no lists, no preamble.`;
 }
 
+export const ALT_TEXT_PROMPT = `TASK:alttext
+Write alt text for the attached image, for people using a screen reader. Describe what matters for this social media post: the subject, the action, the setting and the mood. Quote any visible text exactly. Do not start with "Görsel", "Fotoğraf" or "Image of", do not add hashtags or emoji, and do not guess who a person is.
+Write one or two plain sentences, at most 250 characters, in the language of the post caption below (Turkish if there is none). Reply with the alt text only.`;
+
 export const DETECT_PROMPT = `TASK:detect
 Find every person clearly visible in this image. Reply with a JSON array only. Each item: {"label": a short Turkish description that tells them apart, such as "soldaki gözlüklü kadın", "box": [ymin, xmin, ymax, xmax]} with coordinates normalised to 0–1000. Make each box cover the head and upper body generously, so the crop works as a reference photo. If nobody is visible, reply with [].`;
 
@@ -166,3 +170,10 @@ Reply with a JSON array only: [{"content": string, "category": "preference" | "r
 export const FAVORITES_PROMPT = `TASK:favorites
 These are the images the team marked as favourites, with the requests that produced them. Infer the lasting visual preferences they share: light, colour, framing, mood, styling, what is consistently avoided. Ignore one-off subject matter. Give three to six preferences, each one specific sentence in Turkish that an art director could follow.
 Reply with a JSON array only: [{"content": string, "category": "style" | "preference"}].`;
+
+export const BRAND_CHECK_PROMPT = `TASK:brandcheck
+You are the brand guardian for this team. Judge whether the social media post below sounds like the brand and follows its rules: voice and tone, values, audience, things it always does, things it never does, emoji habits, signature hashtags, the team's standing rules, and the platform's conventions. Judge the words only, not the visuals.
+Be strict about explicit rules (anything under "Never" or a team rule) and fair about taste. Do not invent rules the material does not state.
+Reply with a single JSON object and nothing else:
+{"score": integer 0-100, "verdict": one Turkish sentence, "issues": [{"severity": "high" | "medium" | "low", "text": one Turkish sentence saying what is wrong and why, "quote": the exact offending fragment from the caption, if any}], "suggestion": the full caption rewritten to fix every issue while keeping its message, facts, language and length, or null if nothing needs to change}
+Score guide: 90+ ready to publish, 70-89 small fixes, 40-69 off-brand in places, below 40 does not sound like the brand. With no brand given, judge against the team rules and the platform only. Write the suggestion in the caption's own language; keep hashtags out of it.`;

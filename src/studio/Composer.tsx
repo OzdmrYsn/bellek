@@ -16,6 +16,7 @@ import { Avatar, Notice, Segmented, Spinner, Switch } from '../ui/kit.tsx';
 import { Menu, Popover } from '../ui/Popover.tsx';
 import { SizePicker, sizeLabel, type SizeValue } from '../ui/SizePicker.tsx';
 import { MentionInput, type MentionInputHandle } from './MentionInput.tsx';
+import { PromptPicker } from './PromptLibrary.tsx';
 
 const MODES: { value: ChatMode; label: string; icon: React.ReactNode; title: string }[] = [
   { value: 'auto', label: 'Otomatik', icon: <Sparkles />, title: 'Ne gerektiğine Bellek karar versin' },
@@ -418,6 +419,16 @@ export function Composer({ draftKey, onSend, streamingId, autoFocus }: ComposerP
           </Popover>
 
           <span className="flex-1" />
+          <PromptPicker
+            text={text}
+            mode={mode}
+            onInsert={(prompt) => {
+              const current = text.trim();
+              setDraft(draftKey, current ? `${current}\n${prompt.body}` : prompt.body);
+              if (prompt.mode !== 'auto') setMode(prompt.mode);
+              window.setTimeout(() => input.current?.focus(), 0);
+            }}
+          />
           <Menu
             placement="top-end"
             trigger={(props) => (

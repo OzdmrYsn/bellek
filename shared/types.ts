@@ -20,6 +20,8 @@ export interface Asset {
   height: number | null;
   duration: number | null;
   title: string | null;
+  /** Görseli göremeyenler için kısa açıklama; gönderiyle paylaşılır. */
+  altText: string;
   prompt: string | null;
   model: string | null;
   provider: string | null;
@@ -109,6 +111,18 @@ export interface EntityDetail extends Entity {
 }
 
 export type MemoryCategory = 'fact' | 'preference' | 'style' | 'rule';
+
+/** Hafıza kaydı içe aktarmanın sonucu. */
+export interface EntityKitImport {
+  entity: Entity;
+  /** Kayda bağlanan dosya sayısı (kütüphanede zaten olanlar dahil). */
+  files: number;
+  /** Okunamayan ya da arşivde bulunmayan dosyalar. */
+  skipped: number;
+  memories: number;
+  /** Aynı adlı bir kayıt olduğu için adın sonuna sayı eklendiyse. */
+  renamed: boolean;
+}
 
 export interface Memory {
   id: ID;
@@ -276,6 +290,8 @@ export interface Job {
   conversationId: ID | null;
   messageId: ID | null;
   postId: ID | null;
+  /** İşi başlatan (ya da en son yeniden deneyen) üye; harcama ona yazılır. */
+  userId: ID | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -313,7 +329,10 @@ export interface PostData {
 export type ReviewStatus = 'pending' | 'approved' | 'changes';
 
 export interface PostReview {
+  /** Tek gönderilik bağlantının anahtarı; kampanya bağlantısıyla sorulduysa boş. */
   token: string;
+  /** Karar kampanya onay bağlantısından geliyor. */
+  campaign: boolean;
   status: ReviewStatus;
   reviewer: string;
   comment: string;
@@ -333,6 +352,20 @@ export interface Campaign {
   createdAt: string;
 }
 
+/** Kampanya onay sayfası: kampanyanın her gönderisi kendi onay belirteciyle. */
+export interface CampaignReviewView {
+  title: string;
+  brandName: string | null;
+  /** Gönderilerin kendi onay belirteçleri dışarı verilmez; kararlar kampanya belirteci ve gönderi kimliğiyle verilir. */
+  items: { postId: ID; view: ReviewView }[];
+}
+
+/** Kampanya için açık onay bağlantısı; yoksa `null`. */
+export interface CampaignReviewLink {
+  token: string;
+  createdAt: string;
+}
+
 /** Onay sayfasında dışarıya açılan, gönderinin sınırlı görünümü. */
 export interface ReviewView {
   review: PostReview;
@@ -343,13 +376,17 @@ export interface ReviewView {
     caption: string;
     hashtags: string[];
     scheduledAt: string | null;
-    media: { url: string; kind: AssetKind }[];
+    media: { url: string; kind: AssetKind; alt: string }[];
   };
   brandName: string | null;
 }
 
 export interface Post {
   id: ID;
+  /** Takım içi yorum sayısı. */
+  commentCount: number;
+  /** İşi bitirecek üye; yoksa `null`. */
+  assigneeId: ID | null;
   brandId: ID | null;
   campaignId: ID | null;
   data: PostData;
@@ -645,11 +682,15 @@ export interface TrashItem {
 }
 
 export interface SearchResult {
-  kind: 'conversation' | 'entity' | 'asset' | 'post' | 'memory';
+  kind: 'conversation' | 'entity' | 'asset' | 'post' | 'memory' | 'prompt' | 'template' | 'hashtagSet';
   id: ID;
   title: string;
   subtitle: string;
   thumbUrl: string | null;
+  /** Kayıtlı istemin metni ya da etiket setinin etiketleri: seçilince kullanılır. */
+  payload?: string;
+  /** Kayıtlı istemin kipi. */
+  mode?: ChatMode;
 }
 
 // ───────────────────────── Entegrasyonlar ─────────────────────────
@@ -670,6 +711,7 @@ export type IntegrationEvent =
   | 'post.created'
   | 'post.updated'
   | 'post.deleted'
+  | 'post.due'
   | 'post.approved'
   | 'post.changes-requested'
   | 'job.completed'
@@ -755,14 +797,174 @@ export type ServerEvent =
   | { type: 'message.pending'; conversationId: ID; messageId: ID; label: string | null }
   | { type: 'message.updated'; conversationId: ID; message: Message }
   | { type: 'job.updated'; job: Job }
-  | { type: 'post.updated'; post: Post }
+  /** `by` ve `tab`: düzenlemeyi yapan üye ve sekmesi (yalnızca elle güncellemede); açık editörler çakışmayı buradan anlar. */
+  | { type: 'post.updated'; post: Post; by?: ID | null; tab?: string | null }
   | { type: 'conversation.updated'; conversation: Conversation }
   | { type: 'memory.changed' }
   | { type: 'entity.changed'; entityId: ID }
   | { type: 'asset.changed' }
   | { type: 'integration.changed' }
   | { type: 'team.changed' }
+  | { type: 'notification.new'; notification: AppNotification }
+  | { type: 'notification.read'; userId: ID }
+  | { type: 'prompts.changed' }
+  | { type: 'hashtagSets.changed' }
+  | { type: 'collections.changed' }
+  | { type: 'templates.changed' }
+  | { type: 'comments.changed'; postId: ID }
   | { type: 'backup.done'; at: string };
+
+// ───────────────────────── Gönderi şablonları ─────────────────────────
+
+/** Bir gönderinin yeniden kullanılabilir iskeleti; medya ve tarih taşınmaz. */
+export interface PostTemplate {
+  id: ID;
+  name: string;
+  platform: PlatformId;
+  format: string;
+  title: string;
+  caption: string;
+  hashtags: string[];
+  imagePrompt: string;
+  notes: string;
+  brandId: ID | null;
+  data: PostData;
+  userId: ID | null;
+  useCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ───────────────────────── Benzer görseller ─────────────────────────
+
+/** Görsel ve algısal parmak izi farkı (0: aynı, 64: tamamen farklı). */
+export interface SimilarAsset extends Asset {
+  distance: number;
+}
+
+/** Kütüphanede hiçbir yerde kullanılmayan eski dosyalar (temizlik önerisi). */
+export interface UnusedReport {
+  items: (Asset & { inChat: boolean })[];
+  /** Ölçüte uyan bütün dosyalar (liste en fazla 500 gösterir). */
+  total: number;
+  bytes: number;
+  /** Yalnızca bir sohbette görünen dosya sayısı (sohbettekiler dahil edilmediyse listede yoktur). */
+  chatOnly: number;
+  days: number;
+}
+
+export interface DuplicateReport {
+  /** Neredeyse aynı dosya grupları; her grubun ilki en eskisidir. */
+  groups: Asset[][];
+  /** Karşılaştırılan dosya sayısı. */
+  scanned: number;
+  /** Parmak izi henüz çıkarılmamış dosya sayısı (arka planda dolduruluyor). */
+  pending: number;
+  /** Gönderide, tasarımda ya da hafızada kullanılan dosyalar; silinmek üzere önerilmez. */
+  inUse: ID[];
+}
+
+// ───────────────────────── Koleksiyonlar ─────────────────────────
+
+export interface Collection {
+  id: ID;
+  name: string;
+  description: string;
+  userId: ID | null;
+  /** Çöpte olmayan dosya sayısı. */
+  assetCount: number;
+  /** Kart önizlemesi için son eklenen birkaç dosyanın küçük görseli. */
+  previewUrls: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ───────────────────────── Kayıtlı istemler ─────────────────────────
+
+/** Takımın tekrar tekrar kullandığı bir istem; @anmalar metnin içinde kalır. */
+/** Sık kullanılan etiket grubu; `brandId` verilirse o markanın gönderilerinde öne çıkar. */
+export interface HashtagSet {
+  id: ID;
+  name: string;
+  tags: string[];
+  brandId: ID | null;
+  userId: ID | null;
+  useCount: number;
+  lastUsedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavedPrompt {
+  id: ID;
+  title: string;
+  body: string;
+  /** Eklenince seçilecek kip; `auto` ise kip değişmez. */
+  mode: ChatMode;
+  userId: ID | null;
+  useCount: number;
+  lastUsedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ───────────────────────── Bildirimler ─────────────────────────
+
+export type NotificationKind = 'review' | 'review.reminder' | 'job.failed' | 'job.done' | 'budget' | 'post.due' | 'member.joined' | 'comment' | 'digest' | 'safety' | 'login' | 'assigned';
+
+/** Gönderide takım içi yorum. */
+export interface PostComment {
+  id: ID;
+  postId: ID;
+  userId: ID | null;
+  body: string;
+  /** Anılan üyeler; onlara bildirim gider. */
+  mentions: ID[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Gönderi metninin bir sürümü. `original`: geçmiş tutulmaya başlamadan önceki hâli;
+ * `edit`: elle düzenleme; `ai`: yapay zekânın yazdığı ya da önerisi uygulanan metin;
+ * `restore`: eski bir sürüme dönüş.
+ */
+export type RevisionSource = 'original' | 'edit' | 'ai' | 'restore';
+
+export interface PostRevision {
+  id: ID;
+  postId: ID;
+  title: string;
+  caption: string;
+  hashtags: string[];
+  imagePrompt: string;
+  notes: string;
+  source: RevisionSource;
+  userId: ID | null;
+  createdAt: string;
+  /** Aynı kişinin art arda düzenlemeleri tek sürümde birleşir; son yazıldığı an. */
+  updatedAt: string;
+  /** Gönderinin şimdiki metniyle aynı mı. */
+  current: boolean;
+}
+
+/** Kişiye özel bildirim. (`Notification` adı tarayıcının yerleşik sınıfıyla çakışmasın diye.) */
+export interface AppNotification {
+  id: ID;
+  userId: ID;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  /** Tıklanınca gidilecek uygulama içi yol. */
+  link: string | null;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export interface NotificationList {
+  items: AppNotification[];
+  unread: number;
+}
 
 // ───────────────────────── Hesaplar ve takım ─────────────────────────
 
@@ -782,6 +984,9 @@ export interface Me {
   onboarded: boolean;
   /** Şifreyi yönetici belirledi: üye kendi şifresini koymadan stüdyoya giremez. */
   mustChangePassword: boolean;
+  createdAt: string;
+  /** İlk girişini tamamladığı an; davet edilen üyede hesabın açılışından sonra olabilir. */
+  onboardedAt: string | null;
 }
 
 /** Davet bağlantısının açtığı karşılama: kim, hangi takıma. */

@@ -6,8 +6,9 @@ import type { Memory, MemoryCategory, MemorySuggestion } from '../../shared/type
 import { api } from '../lib/api.ts';
 import { cx, timeAgo } from '../lib/format.ts';
 import { useApp, useEntities, useMemories } from '../lib/queries.ts';
-import { attempt, toast } from '../lib/store.ts';
+import { attempt } from '../lib/store.ts';
 import { useCan } from '../lib/auth.ts';
+import { moveToTrash } from '../lib/trash.ts';
 import { Empty, IconButton, Spinner, Switch } from '../ui/kit.tsx';
 import { SuggestionDialog } from './SuggestionDialog.tsx';
 
@@ -16,6 +17,7 @@ const CATEGORY_LABEL = Object.fromEntries(MEMORY_CATEGORIES.map((c) => [c.id, c.
 function NoteRow({ note, showEntity }: { note: Memory; showEntity: boolean }) {
   const entities = useEntities();
   const canDelete = useCan('memory.delete');
+  const editable = useCan('memory.edit');
   const [text, setText] = useState(note.content);
   const [editing, setEditing] = useState(false);
   const entity = note.entityId ? entities.find((e) => e.id === note.entityId) : null;
@@ -44,10 +46,12 @@ function NoteRow({ note, showEntity }: { note: Memory; showEntity: boolean }) {
               }
             }}
           />
-        ) : (
+        ) : editable ? (
           <button type="button" className="block w-full text-left text-[0.95rem] leading-relaxed [overflow-wrap:anywhere]" onClick={() => setEditing(true)} title="Düzenlemek için tıklayın">
             {note.content}
           </button>
+        ) : (
+          <p className="text-[0.95rem] leading-relaxed [overflow-wrap:anywhere]">{note.content}</p>
         )}
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.78rem] text-ink-3">
           <span>{CATEGORY_LABEL[note.category]}</span>
@@ -65,32 +69,27 @@ function NoteRow({ note, showEntity }: { note: Memory; showEntity: boolean }) {
         </div>
       </div>
       <div className="flex flex-none items-center gap-1">
-        <IconButton
+        {editable && <IconButton
           label={note.pinned ? 'Sabitlemeyi kaldır' : 'Sabitle (her zaman önce okunur)'}
           size="sm"
           className={cx(!note.pinned && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
           onClick={() => void attempt(() => api.patch(`/api/memories/${note.id}`, { pinned: !note.pinned }))}
         >
           {note.pinned ? <Pin className="text-accent-text" /> : <PinOff />}
-        </IconButton>
+        </IconButton>}
         {canDelete && <IconButton
           label="Unut"
           size="sm"
           className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-          onClick={async () => {
-            const ok = await attempt(() => api.del(`/api/memories/${note.id}`));
-            if (ok) {
-              toast('Not çöp kutusuna taşındı.', 'info', {
-                label: 'Geri al',
-                run: () => void api.post('/api/trash/restore', { kind: 'memory', id: note.id }),
-              });
-            }
-          }}
+          onClick={() =>
+            void moveToTrash({ kind: 'memory', id: note.id, message: 'Not çöp kutusuna taşındı.', remove: () => api.del(`/api/memories/${note.id}`) })
+          }
         >
           <Trash2 />
         </IconButton>}
         <Switch
           checked={note.enabled}
+          disabled={!editable}
           label={note.enabled ? 'Kullanımda' : 'Devre dışı'}
           onChange={(enabled) => void attempt(() => api.patch(`/api/memories/${note.id}`, { enabled }))}
         />
@@ -113,6 +112,8 @@ export function NotesPanel({ entityId, placeholder }: NotesPanelProps) {
   const [learning, setLearning] = useState(false);
   const [suggestions, setSuggestions] = useState<MemorySuggestion[] | null>(null);
   const app = useApp();
+  const editable = useCan('memory.edit');
+  const canGenerate = useCan('studio.generate');
   const canLearn = app.models.some((m) => m.model.kind === 'text' && m.model.vision !== false);
 
   const learn = async () => {
@@ -132,6 +133,7 @@ export function NotesPanel({ entityId, placeholder }: NotesPanelProps) {
 
   return (
     <div>
+      {editable && (
       <div className="flex flex-wrap items-start gap-2">
         <textarea
           className="input min-w-56 flex-1"
@@ -158,8 +160,9 @@ export function NotesPanel({ entityId, placeholder }: NotesPanelProps) {
           {busy ? <Spinner /> : <Plus />} Ekle
         </button>
       </div>
+      )}
 
-      {!entityId && (
+      {!entityId && editable && canGenerate && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-sunken px-3.5 py-2.5">
           <p className="min-w-[14rem] flex-1 text-[0.88rem] text-ink-2">
             Kütüphanede kalp verdiğiniz görsellere bakıp zevkinizi not çıkarabilir: ışık, renk, kadraj, üslup.

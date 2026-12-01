@@ -70,11 +70,30 @@ export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ');
 }
 
+/** Panoya yazar. Pano izni yoksa (bazı tarayıcılar, gömülü pencereler) eski yöntemle dener. */
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
-    return false;
+    // Eski yol: “kopyala” komutunun olayına metni kendimiz yazarız. Seçim ya da gizli bir
+    // alan gerekmez; açık bir pencere (dialog) sayfanın geri kalanını kilitlese de çalışır,
+    // odak yerinden oynamaz. Olay gerçekten tetiklenmediyse başarı sayılmaz.
+    let written = false;
+    const onCopy = (event: ClipboardEvent) => {
+      if (!event.clipboardData) return;
+      event.clipboardData.setData('text/plain', text);
+      event.preventDefault();
+      written = true;
+    };
+    document.addEventListener('copy', onCopy, true);
+    try {
+      document.execCommand('copy');
+    } catch {
+      // Komut desteklenmiyor.
+    } finally {
+      document.removeEventListener('copy', onCopy, true);
+    }
+    return written;
   }
 }

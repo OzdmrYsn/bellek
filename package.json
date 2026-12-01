@@ -12,6 +12,8 @@
     "build": "vite build",
     "start": "NODE_ENV=production tsx server/index.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
+    "test": "node --import tsx --test test/*.test.ts",
+    "guncellemeler": "node --import tsx scripts/guncellemeler.ts",
     "app": "node scripts/install-app.mjs",
     "stop": "lsof -ti tcp:${PORT:-8787} | xargs kill"
   },

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link, useNavigate, useParams } from 'react-router';
 import { ASPECTS, SIZE_PRESETS, nearestAspect, ratioOf } from '../../shared/platforms.ts';
 import type { Design, DesignDoc, ImageLayer, Job, Layer, Post, TextLayer } from '../../shared/types.ts';
+import { can } from '../../shared/permissions.ts';
 import { api } from '../lib/api.ts';
 import { cx } from '../lib/format.ts';
 import { keys, queryClient, useApp, useDesign, useEntity, useJob } from '../lib/queries.ts';
@@ -85,6 +86,9 @@ export default function DesignEditorPage() {
   const drag = useRef<DragState | null>(null);
   const loaded = useRef<string | null>(null);
   const saveTimer = useRef(0);
+  /** Henüz sunucuya gitmemiş son değişiklik; sayfadan çıkarken ya da sekme kapanırken gönderilir. */
+  const pendingSave = useRef<{ id: string; body: { doc: DesignDoc; name: string; width: number; height: number; brandId: string | null } } | null>(null);
+  const canEdit = can(app.me, 'content.edit');
   const docRef = useRef(doc);
   docRef.current = doc;
 
@@ -134,22 +138,53 @@ export default function DesignEditorPage() {
     };
   }, [doc, size, scale]);
 
-  // Otomatik kayıt.
+  // Otomatik kayıt. Yalnızca görüntüleyebilen üyede değişiklikler yerelde kalır.
   useEffect(() => {
-    if (!design || loaded.current !== design.id) return;
+    if (!design || loaded.current !== design.id || !canEdit) return;
     if (doc === design.doc && name === design.name && size.width === design.width && size.height === design.height && brandId === design.brandId) return;
+    const body = { doc, name, ...size, brandId };
+    pendingSave.current = { id: design.id, body };
     setSaveState('saving');
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(async () => {
-      const next = await attempt(() => api.patch<Design>(`/api/designs/${design.id}`, { doc, name, ...size, brandId }));
+      pendingSave.current = null;
+      const next = await attempt(() => api.patch<Design>(`/api/designs/${design.id}`, body));
       if (next) {
-        queryClient.setQueryData(keys.design(design.id), { ...next, doc });
+        queryClient.setQueryData(keys.design(design.id), { ...next, doc: body.doc });
         void queryClient.invalidateQueries({ queryKey: keys.designs });
       }
       setSaveState(next ? 'saved' : 'idle');
     }, 800);
     return () => window.clearTimeout(saveTimer.current);
-  }, [doc, name, size, brandId, design]);
+  }, [doc, name, size, brandId, design, canEdit]);
+
+  // Sayfadan çıkarken bekleyen son değişikliği kaydet; sekme kapanırken de tarayıcı isteği tamamlasın.
+  useEffect(() => {
+    const flushOnHide = () => {
+      const pending = pendingSave.current;
+      if (!pending) return;
+      pendingSave.current = null;
+      void fetch(`/api/designs/${pending.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(pending.body),
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+    window.addEventListener('pagehide', flushOnHide);
+    return () => {
+      window.removeEventListener('pagehide', flushOnHide);
+      const pending = pendingSave.current;
+      if (!pending) return;
+      pendingSave.current = null;
+      window.clearTimeout(saveTimer.current);
+      void attempt(() => api.patch<Design>(`/api/designs/${pending.id}`, pending.body)).then((next) => {
+        if (!next) return;
+        queryClient.setQueryData(keys.design(pending.id), { ...next, doc: pending.body.doc });
+        void queryClient.invalidateQueries({ queryKey: keys.designs });
+      });
+    };
+  }, []);
 
   const commit = useCallback((before: DesignDoc) => {
     past.current = [...past.current.slice(-80), before];
@@ -494,6 +529,7 @@ export default function DesignEditorPage() {
           onChange={(event) => setName(event.target.value)}
         />
         <span className="flex items-center gap-1.5 text-[0.78rem] text-ink-3 max-md:hidden" aria-live="polite">
+          {!canEdit && <span title="“İçerik hazırlayabilir” yetkisi olmadan değişiklikler kaydedilmez">Yalnızca görüntüleme · değişiklikler kaydedilmez</span>}
           {saveState === 'saving' && <><Spinner className="!h-3 !w-3" /> Kaydediliyor</>}
           {saveState === 'saved' && <><Check className="h-3.5 w-3.5 text-ok" /> Kaydedildi</>}
         </span>
@@ -503,12 +539,16 @@ export default function DesignEditorPage() {
         <button type="button" className="btn btn-outline btn-sm" disabled={!!exporting} onClick={download}>
           {exporting === 'download' ? <Spinner /> : <Download />} <span className="max-sm:hidden">PNG indir</span>
         </button>
-        <button type="button" className="btn btn-outline btn-sm" disabled={!!exporting} onClick={() => void saveToLibrary(true)}>
-          {exporting === 'post' ? <Spinner /> : <Newspaper />} <span className="max-md:hidden">Gönderi yap</span>
-        </button>
-        <button type="button" className="btn btn-primary btn-sm" disabled={!!exporting} onClick={() => void saveToLibrary()}>
-          {exporting === 'library' ? <Spinner /> : <Save />} <span className="max-sm:hidden">Kütüphaneye kaydet</span>
-        </button>
+        {canEdit && (
+          <>
+            <button type="button" className="btn btn-outline btn-sm" disabled={!!exporting} onClick={() => void saveToLibrary(true)}>
+              {exporting === 'post' ? <Spinner /> : <Newspaper />} <span className="max-md:hidden">Gönderi yap</span>
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" disabled={!!exporting} onClick={() => void saveToLibrary()}>
+              {exporting === 'library' ? <Spinner /> : <Save />} <span className="max-sm:hidden">Kütüphaneye kaydet</span>
+            </button>
+          </>
+        )}
       </header>
 
       <div className="flex min-h-0 flex-1 max-md:flex-col">

@@ -1,22 +1,28 @@
 import { foldText } from '../../shared/handles.ts';
+import { cleanHashtags } from '../../shared/hashtags.ts';
 import { getFormat, getPlatform } from '../../shared/platforms.ts';
 import crypto from 'node:crypto';
 import type {
-  Campaign, Design, DesignDoc, PlatformId, Post, PostData, PostReview, PostStatus, ReviewStatus, ReviewView,
-  SearchResult, TrashItem,
+  Campaign, CampaignReviewLink, CampaignReviewView, ChatMode, Design, DesignDoc, PlatformId, Post, PostData, PostReview, PostStatus,
+  ReviewStatus, ReviewView, RevisionSource, SearchResult, TrashItem,
 } from '../../shared/types.ts';
-import { all, get, newId, now, parseJson, run, type Row } from '../db.ts';
+import { currentTab, currentUserId } from '../context.ts';
+import { all, get, newId, now, parseJson, run, tx, type Row } from '../db.ts';
 import { emit } from '../events.ts';
 import { getAssets } from '../storage.ts';
 import { Invalid, NotFound } from './entities.ts';
+import { deleteRevisions, recordRevision, type PostText } from './revisions.ts';
 
 const STATUSES: PostStatus[] = ['idea', 'draft', 'scheduled', 'published'];
 
 // ───────────────────────── Gönderiler ─────────────────────────
 
 function toReview(row: Row): PostReview {
+  const campaign = !!row.campaign_token;
   return {
-    token: String(row.token),
+    // Kampanya kaydının anahtarı ekipte de gösterilmez; tek bağlantı istenirse ayrıca açılır.
+    token: campaign ? '' : String(row.token),
+    campaign,
     status: row.status as ReviewStatus,
     reviewer: String(row.reviewer ?? ''),
     comment: String(row.comment ?? ''),
@@ -37,15 +43,29 @@ function reviewsFor(postIds: string[]): Map<string, PostReview> {
   return map;
 }
 
-function hydratePosts(rows: Row[]): Post[] {
-  const reviews = reviewsFor(rows.map((r) => String(r.id)));
-  return rows.map((row) => toPost(row, reviews.get(String(row.id)) ?? null));
+function commentCounts(postIds: string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  if (!postIds.length) return counts;
+  for (const row of all<{ post_id: string; n: number }>(
+    `SELECT post_id, COUNT(*) AS n FROM post_comments WHERE deleted_at IS NULL AND post_id IN (${postIds.map(() => '?').join(',')}) GROUP BY post_id`,
+    ...postIds,
+  )) counts.set(row.post_id, Number(row.n));
+  return counts;
 }
 
-function toPost(row: Row, review: PostReview | null): Post {
+function hydratePosts(rows: Row[]): Post[] {
+  const ids = rows.map((r) => String(r.id));
+  const reviews = reviewsFor(ids);
+  const comments = commentCounts(ids);
+  return rows.map((row) => toPost(row, reviews.get(String(row.id)) ?? null, comments.get(String(row.id)) ?? 0));
+}
+
+function toPost(row: Row, review: PostReview | null, commentCount = 0): Post {
   const assetIds = parseJson<string[]>(row.asset_ids, []);
   return {
     id: String(row.id),
+    commentCount,
+    assigneeId: (row.assignee_id as string | null) ?? null,
     brandId: (row.brand_id as string | null) ?? null,
     campaignId: (row.campaign_id as string | null) ?? null,
     data: parseJson<PostData>(row.data, {}),
@@ -69,9 +89,13 @@ function toPost(row: Row, review: PostReview | null): Post {
   };
 }
 
-export function listPosts(filter: { from?: string; to?: string; brandId?: string; status?: string; campaignId?: string } = {}): Post[] {
+export function listPosts(filter: { from?: string; to?: string; brandId?: string; status?: string; campaignId?: string; assigneeId?: string } = {}): Post[] {
   const where = ['deleted_at IS NULL'];
   const params: unknown[] = [];
+  if (filter.assigneeId) {
+    where.push('assignee_id = ?');
+    params.push(filter.assigneeId);
+  }
   if (filter.campaignId) {
     where.push('campaign_id = ?');
     params.push(filter.campaignId);
@@ -111,15 +135,7 @@ export function getPosts(ids: string[]): Post[] {
   return hydratePosts(all<Row>(`SELECT * FROM posts WHERE id IN (${unique.map(() => '?').join(',')})`, ...unique));
 }
 
-export function cleanHashtags(input: unknown): string[] {
-  const raw = Array.isArray(input) ? input.join(' ') : String(input ?? '');
-  const tags = raw
-    .split(/[\s,]+/)
-    .map((tag) => tag.trim().replace(/^#+/, '').replace(/[^\p{L}\p{N}_]/gu, ''))
-    .filter(Boolean)
-    .map((tag) => `#${tag}`);
-  return [...new Set(tags)].slice(0, 30);
-}
+export { cleanHashtags } from '../../shared/hashtags.ts';
 
 export interface PostInput {
   brandId?: string | null;
@@ -192,9 +208,21 @@ export function createPost(input: PostInput): Post {
   return post;
 }
 
-export function updatePost(id: string, patch: PostInput): Post {
+/** `source`, metin değiştiyse sürüm geçmişine nasıl yazılacağını söyler. */
+export function updatePost(id: string, patch: PostInput, source: RevisionSource = 'edit'): Post {
   const row = get<Row>(`SELECT * FROM posts WHERE id = ?`, id);
   if (!row) throw new NotFound('Gönderi bulunamadı.');
+  const before: PostText = {
+    title: String(row.title), caption: String(row.caption), hashtags: String(row.hashtags),
+    imagePrompt: String(row.image_prompt ?? ''), notes: String(row.notes ?? ''),
+  };
+  const after: PostText = {
+    title: patch.title !== undefined ? patch.title.trim().slice(0, 160) : before.title,
+    caption: patch.caption !== undefined ? patch.caption : before.caption,
+    hashtags: patch.hashtags !== undefined ? JSON.stringify(cleanHashtags(patch.hashtags)) : before.hashtags,
+    imagePrompt: patch.imagePrompt !== undefined ? patch.imagePrompt : before.imagePrompt,
+    notes: patch.notes !== undefined ? patch.notes : before.notes,
+  };
   const platformId = patch.platform !== undefined ? getPlatform(patch.platform).id : String(row.platform);
   const formatId =
     patch.format !== undefined || patch.platform !== undefined
@@ -211,20 +239,37 @@ export function updatePost(id: string, patch: PostInput): Post {
     `UPDATE posts SET brand_id = ?, title = ?, platform = ?, format = ?, caption = ?, hashtags = ?, asset_ids = ?,
             image_prompt = ?, status = ?, scheduled_at = ?, notes = ?, design_id = ?, data = ?, updated_at = ? WHERE id = ?`,
     patch.brandId !== undefined ? patch.brandId : row.brand_id,
-    patch.title !== undefined ? patch.title.trim().slice(0, 160) : row.title,
+    after.title,
     platformId, formatId,
-    patch.caption !== undefined ? patch.caption : row.caption,
-    patch.hashtags !== undefined ? JSON.stringify(cleanHashtags(patch.hashtags)) : row.hashtags,
+    after.caption,
+    after.hashtags,
     patch.assetIds !== undefined ? JSON.stringify([...new Set(patch.assetIds)]) : row.asset_ids,
-    patch.imagePrompt !== undefined ? patch.imagePrompt : row.image_prompt,
+    after.imagePrompt,
     status, scheduledAt,
-    patch.notes !== undefined ? patch.notes : row.notes,
+    after.notes,
     patch.designId !== undefined ? patch.designId : row.design_id,
     patch.data !== undefined ? JSON.stringify(cleanData(patch.data, parseJson<PostData>(row.data, {}))) : row.data,
     now(), id,
   );
+  recordRevision(id, before, after, source, String(row.updated_at));
   const post = getPost(id)!;
-  emit({ type: 'post.updated', post });
+  emit({ type: 'post.updated', post, by: currentUserId(), tab: currentTab() });
+  return post;
+}
+
+/** Yalnızca etkin bir üye sorumlu olabilir. */
+export function assertAssignable(assigneeId: string | null): void {
+  if (assigneeId && !get<Row>(`SELECT id FROM users WHERE id = ? AND disabled_at IS NULL`, assigneeId)) {
+    throw new Invalid('Bu üye bulunamadı ya da hesabı kapalı.');
+  }
+}
+
+/** Gönderinin sorumlusunu değiştirir. */
+export function assignPost(id: string, assigneeId: string | null): Post {
+  assertAssignable(assigneeId);
+  if (!run(`UPDATE posts SET assignee_id = ?, updated_at = ? WHERE id = ?`, assigneeId, now(), id).changes) throw new NotFound('Gönderi bulunamadı.');
+  const post = getPost(id)!;
+  emit({ type: 'post.updated', post, by: currentUserId(), tab: currentTab() });
   return post;
 }
 
@@ -275,7 +320,9 @@ export function renameCampaign(id: string, title: string): Campaign | undefined 
 /** Gönderi için onay bağlantısı açar; bekleyen bir tane varsa onu döndürür. */
 export function openReview(postId: string): Post {
   if (!get<Row>(`SELECT id FROM posts WHERE id = ? AND deleted_at IS NULL`, postId)) throw new NotFound('Gönderi bulunamadı.');
-  const pending = get<Row>(`SELECT token FROM reviews WHERE post_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1`, postId);
+  const pending = get<Row>(
+    `SELECT token FROM reviews WHERE post_id = ? AND status = 'pending' AND campaign_token IS NULL ORDER BY created_at DESC LIMIT 1`, postId,
+  );
   if (!pending) {
     run(
       `INSERT INTO reviews (token, post_id, created_at) VALUES (?, ?, ?)`,
@@ -288,17 +335,123 @@ export function openReview(postId: string): Post {
 }
 
 export function closeReview(postId: string): Post {
-  run(`DELETE FROM reviews WHERE post_id = ?`, postId);
+  // Ekibin gördüğü (en son) bağlantı kapanır. Ayrı bir bağlantı açıksa yalnızca o kapanır ve
+  // kampanyadan verilmiş karar yerinde kalır; görünen kampanya kaydıysa gönderi kampanya
+  // onayından çekilir.
+  const latest = get<Row>(`SELECT campaign_token FROM reviews WHERE post_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`, postId);
+  if (latest?.campaign_token) run(`DELETE FROM reviews WHERE post_id = ? AND campaign_token = ?`, postId, latest.campaign_token);
+  else run(`DELETE FROM reviews WHERE post_id = ? AND campaign_token IS NULL`, postId);
   const post = getPost(postId);
   if (!post) throw new NotFound('Gönderi bulunamadı.');
   emit({ type: 'post.updated', post });
   return post;
 }
 
+// ───────────────────────── Kampanya onayı ─────────────────────────
+
+// Müşteri yalnızca kampanya belirtecini görür. Her gönderinin kararı, kampanya bağlantısına bağlı
+// ayrı bir onay kaydına yazılır; bu kayıtların belirteçleri hiç dışarı çıkmaz. Ekip kararları
+// gönderinin onay durumu olarak görür; bağlantı kapanınca dışarıdan erişim tümüyle biter.
+
+export function campaignReviewLink(campaignId: string): CampaignReviewLink | null {
+  const row = get<Row>(`SELECT token, created_at FROM campaign_reviews WHERE campaign_id = ? ORDER BY created_at DESC LIMIT 1`, campaignId);
+  return row ? { token: String(row.token), createdAt: String(row.created_at) } : null;
+}
+
+function campaignRow(token: string): Row {
+  const row = /^[\w-]{16,40}$/.test(token) ? get<Row>(`SELECT * FROM campaign_reviews WHERE token = ?`, token) : undefined;
+  if (!row || !getCampaign(String(row.campaign_id))) throw new NotFound('Bu onay bağlantısı geçerli değil ya da kaldırılmış.');
+  return row;
+}
+
+/**
+ * Kampanya için tek onay bağlantısı açar (varsa olanı verir) ve kampanyadaki her gönderiye bu bağlantıya
+ * ait bekleyen bir onay kaydı hazırlar. Yeniden çağrılınca sonradan eklenen gönderiler de eklenir.
+ */
+export function openCampaignReview(campaignId: string): CampaignReviewLink {
+  if (!getCampaign(campaignId)) throw new NotFound('Kampanya bulunamadı.');
+  const posts = listPosts({ campaignId });
+  if (!posts.length) throw new Invalid('Bu kampanyada gönderi yok.');
+  const link = tx(() => {
+    let existing = campaignReviewLink(campaignId);
+    if (!existing) {
+      run(`INSERT INTO campaign_reviews (token, campaign_id, created_at) VALUES (?, ?, ?)`, crypto.randomBytes(18).toString('base64url'), campaignId, now());
+      existing = campaignReviewLink(campaignId)!;
+    }
+    for (const post of posts) {
+      if (get<Row>(`SELECT token FROM reviews WHERE post_id = ? AND campaign_token = ?`, post.id, existing.token)) continue;
+      run(
+        `INSERT INTO reviews (token, post_id, created_at, campaign_token) VALUES (?, ?, ?, ?)`,
+        crypto.randomBytes(18).toString('base64url'), post.id, now(), existing.token,
+      );
+    }
+    return existing;
+  });
+  for (const post of getPosts(posts.map((item) => item.id))) emit({ type: 'post.updated', post });
+  return link;
+}
+
+/** Bağlantıyı kapatır: bekleyen istekler silinir, verilmiş kararlar ekip için kalır; dışarıdan hiçbiri açılamaz. */
+export function closeCampaignReview(campaignId: string): void {
+  const link = campaignReviewLink(campaignId);
+  if (!link) return;
+  const postIds = all<{ post_id: string }>(`SELECT DISTINCT post_id FROM reviews WHERE campaign_token = ?`, link.token).map((row) => row.post_id);
+  tx(() => {
+    run(`DELETE FROM reviews WHERE campaign_token = ? AND status = 'pending'`, link.token);
+    run(`UPDATE reviews SET campaign_token = NULL WHERE campaign_token = ?`, link.token);
+    run(`DELETE FROM campaign_reviews WHERE campaign_id = ?`, campaignId);
+  });
+  for (const post of getPosts(postIds)) emit({ type: 'post.updated', post });
+}
+
+/** Kampanya belirteci ve gönderi kimliğinden o gönderinin onay kaydı (yalnızca sunucuda kullanılır). */
+export function campaignReviewToken(token: string, postId: string): string {
+  campaignRow(token);
+  const row = get<Row>(
+    `SELECT r.token FROM reviews r JOIN posts p ON p.id = r.post_id WHERE r.campaign_token = ? AND r.post_id = ? AND p.deleted_at IS NULL`,
+    token, postId,
+  );
+  if (!row) throw new NotFound('Bu gönderi bu onay bağlantısında yok.');
+  return String(row.token);
+}
+
+/** Gönderinin onay görünümü; medya da kampanya belirteciyle sunulur. */
+export function campaignItemView(token: string, postId: string): ReviewView {
+  const rowToken = campaignReviewToken(token, postId);
+  const view = reviewView(rowToken);
+  const prefix = `/api/review/${rowToken}/media/`;
+  return {
+    ...view,
+    post: { ...view.post, media: view.post.media.map((item) => ({ ...item, url: item.url.replace(prefix, `/api/review/kampanya/${token}/media/${postId}/`) })) },
+  };
+}
+
+/** Herkese açık kampanya görünümü; yalnızca okur, hiçbir şey yazmaz. */
+export function campaignReviewView(token: string): CampaignReviewView {
+  const row = campaignRow(token);
+  const campaign = getCampaign(String(row.campaign_id))!;
+  const posts = all<{ post_id: string; at: string }>(
+    `SELECT r.post_id, COALESCE(p.scheduled_at, p.created_at) AS at FROM reviews r JOIN posts p ON p.id = r.post_id
+      WHERE r.campaign_token = ? AND p.deleted_at IS NULL AND p.campaign_id = ? ORDER BY at`,
+    token, campaign.id,
+  );
+  const brand = campaign.brandId ? get<{ name: string }>(`SELECT name FROM entities WHERE id = ? AND deleted_at IS NULL`, campaign.brandId) : undefined;
+  return {
+    title: campaign.title || 'Kampanya',
+    brandName: brand?.name ?? null,
+    items: posts.map((item) => ({ postId: item.post_id, view: campaignItemView(token, item.post_id) })),
+  };
+}
+
 function reviewRow(token: string): Row {
   const row = /^[\w-]{16,40}$/.test(token) ? get<Row>(`SELECT * FROM reviews WHERE token = ?`, token) : undefined;
   if (!row) throw new NotFound('Bu onay bağlantısı geçerli değil ya da kaldırılmış.');
   return row;
+}
+
+/** Onay bağlantısının ait olduğu gönderi. */
+export function reviewPostId(token: string): string {
+  return String(reviewRow(token).post_id);
 }
 
 export function reviewView(token: string): ReviewView {
@@ -316,7 +469,7 @@ export function reviewView(token: string): ReviewView {
       hashtags: post.hashtags,
       scheduledAt: post.scheduledAt,
       // Medya, oturum gerektirmeyen ve yalnızca bu gönderiyle sınırlı bir yoldan sunulur.
-      media: post.assets.map((asset) => ({ url: `/api/review/${token}/media/${asset.id}`, kind: asset.kind })),
+      media: post.assets.map((asset) => ({ url: `/api/review/${token}/media/${asset.id}`, kind: asset.kind, alt: asset.altText })),
     },
     brandName: brand?.name ?? null,
   };
@@ -489,13 +642,23 @@ export function restoreSimple(kind: keyof typeof TRASH_TABLES, id: string): void
 
 export function purgeSimple(kind: keyof typeof TRASH_TABLES | 'entity', id: string): void {
   if (kind === 'entity') {
+    // Yalnızca çöpteki kayıt kalıcı silinir; eski bir listeden gelen istek canlı kaydın bağlarını silmesin.
+    if (!get(`SELECT 1 FROM entities WHERE id = ? AND deleted_at IS NOT NULL`, id)) return;
     run(`DELETE FROM entity_assets WHERE entity_id = ?`, id);
     run(`DELETE FROM memories WHERE entity_id = ?`, id);
+    // Markanın etiket setleri silinmez, genel sete döner.
+    if (run(`UPDATE hashtag_sets SET brand_id = NULL WHERE brand_id = ?`, id).changes) emit({ type: 'hashtagSets.changed' });
     run(`DELETE FROM entities WHERE id = ? AND deleted_at IS NOT NULL`, id);
     return;
   }
   if (kind === 'conversation') {
     run(`DELETE FROM messages WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NOT NULL)`, id, id);
+  }
+  if (kind === 'post' && get(`SELECT 1 FROM posts WHERE id = ? AND deleted_at IS NOT NULL`, id)) {
+    // Gönderiyle birlikte ona bağlı her şey gider: sürümler, yorumlar, onay kayıtları.
+    deleteRevisions(id);
+    run(`DELETE FROM post_comments WHERE post_id = ?`, id);
+    run(`DELETE FROM reviews WHERE post_id = ?`, id);
   }
   run(`DELETE FROM ${TRASH_TABLES[kind]} WHERE id = ? AND deleted_at IS NOT NULL`, id);
 }
@@ -543,6 +706,34 @@ export function search(query: string): SearchResult[] {
   }
   for (const row of all<Row>(`SELECT id, content FROM memories WHERE deleted_at IS NULL AND content LIKE ? LIMIT 6`, like)) {
     results.push({ kind: 'memory', id: String(row.id), title: String(row.content).slice(0, 90), subtitle: 'Hafıza notu', thumbUrl: null });
+  }
+  for (const row of all<Row>(`SELECT id, title, body, mode FROM prompts WHERE title LIKE ? OR body LIKE ? ORDER BY use_count DESC LIMIT 5`, like, like)) {
+    results.push({
+      kind: 'prompt', id: String(row.id), title: String(row.title), subtitle: `Kayıtlı istem · ${String(row.body).replace(/\s+/g, ' ').slice(0, 60)}`,
+      thumbUrl: null, payload: String(row.body), mode: String(row.mode) as ChatMode,
+    });
+  }
+  // Şablonun JSON alan adları ("caption", "format"…) aramaya karışmasın: yalnızca ad, başlık ve metin.
+  for (const row of all<Row>(
+    `SELECT id, name, data FROM post_templates
+      WHERE name LIKE ?
+         OR CASE WHEN json_valid(data) THEN json_extract(data, '$.title') END LIKE ?
+         OR CASE WHEN json_valid(data) THEN json_extract(data, '$.caption') END LIKE ?
+      ORDER BY use_count DESC LIMIT 5`,
+    like, like, like,
+  )) {
+    const data = parseJson<{ platform?: string }>(row.data, {});
+    results.push({
+      kind: 'template', id: String(row.id), title: String(row.name),
+      subtitle: `Şablon${data.platform ? ` · ${getPlatform(data.platform).label}` : ''} · yeni gönderi açar`, thumbUrl: null,
+    });
+  }
+  for (const row of all<Row>(`SELECT id, name, tags FROM hashtag_sets WHERE name LIKE ? OR tags LIKE ? ORDER BY use_count DESC LIMIT 5`, like, like.replace(/^%#?/, '%'))) {
+    const tags = parseJson<string[]>(row.tags, []);
+    results.push({
+      kind: 'hashtagSet', id: String(row.id), title: String(row.name), subtitle: `Etiket seti · ${tags.slice(0, 4).join(' ')}${tags.length > 4 ? ' …' : ''}`,
+      thumbUrl: null, payload: tags.join(' '),
+    });
   }
   return results;
 }

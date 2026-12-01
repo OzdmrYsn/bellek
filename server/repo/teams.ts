@@ -21,6 +21,9 @@ export interface Actor {
   avatarAt: string | null;
   /** Şifreyi yönetici belirledi; üye kendi şifresini koyana kadar yalnızca hesap uçlarına erişir. */
   mustChangePassword: boolean;
+  createdAt: string;
+  /** Üyenin Bellek’i ilk kez kullanmaya başladığı an (ad ve şifre adımını bitirdiği). */
+  onboardedAt: string | null;
 }
 
 // Profil resmi (BLOB) bilerek seçilmez; yalnızca gösterilirken okunur.
@@ -47,6 +50,8 @@ function toActor(row: Row): Actor {
     disabled: !!row.disabled_at,
     avatarAt: (row.avatar_at as string | null) ?? null,
     mustChangePassword: !!row.must_change_password,
+    createdAt: String(row.created_at ?? ''),
+    onboardedAt: (row.onboarded_at as string | null) ?? null,
   };
 }
 
@@ -60,6 +65,8 @@ export function toMe(actor: Actor): Me {
     permissions: actor.permissions,
     onboarded: actor.onboarded,
     mustChangePassword: actor.mustChangePassword,
+    createdAt: actor.createdAt,
+    onboardedAt: actor.onboardedAt,
   };
 }
 
@@ -240,6 +247,8 @@ export async function updateUser(id: string, patch: UserPatch): Promise<Actor> {
     patch.monthlyLimit === undefined ? row.monthly_limit : patch.monthlyLimit,
     id,
   );
+  // Kapatılan hesap artık iş alamaz: üzerindeki gönderiler sorumlusuz kalır, görünmez bir sorumluda takılmaz.
+  if (patch.disabled === true) run(`UPDATE posts SET assignee_id = NULL WHERE assignee_id = ?`, id);
   return getActor(id)!;
 }
 
@@ -248,6 +257,7 @@ export function deleteUser(id: string): void {
   const owner = ownerId();
   tx(() => {
     run(`UPDATE conversations SET user_id = ? WHERE user_id = ?`, owner, id);
+    run(`UPDATE posts SET assignee_id = NULL WHERE assignee_id = ?`, id);
     run(`DELETE FROM users WHERE id = ? AND role <> 'owner'`, id);
   });
 }
@@ -310,7 +320,12 @@ export interface AccountSnapshot {
   sessions: Row[];
   activity: Row[];
   teamName: string;
+  /** Erişim veren ayarlar: eski bir yedek, iptal edilmiş bir bağlantıyı ya da kaldırılmış bir webhook'u geri getirmemeli. */
+  access: Row[];
 }
+
+/** Dışarıya veri açan ya da gönderen ayarlar; yedekten dönüşte şimdiki hâlleri korunur. */
+const ACCESS_SETTINGS = ['calendar_feed', 'integrations'];
 
 /** Yedeğe dönmeden önce çağrılır: hesaplar içerik değil, erişimdir; eski bir yedek kimseyi dışarıda bırakmamalı. */
 export function snapshotAccounts(): AccountSnapshot {
@@ -319,6 +334,7 @@ export function snapshotAccounts(): AccountSnapshot {
     sessions: all<Row>(`SELECT * FROM sessions`),
     activity: all<Row>(`SELECT * FROM activity ORDER BY id`),
     teamName: teamName(),
+    access: all<Row>(`SELECT key, value FROM settings WHERE key IN (${ACCESS_SETTINGS.map(() => '?').join(',')})`, ...ACCESS_SETTINGS),
   };
 }
 
@@ -331,6 +347,11 @@ function insertRows(table: string, rows: Row[]): void {
 
 /** Geri yüklenen veritabanına şimdiki hesapları yazar; sahipsiz kalan sohbetleri takım sahibine verir. */
 export function restoreAccounts(snapshot: AccountSnapshot): void {
+  tx(() => {
+    // Şu an kapalı olan bir erişim, geri yüklenen veritabanında açık kalmasın.
+    run(`DELETE FROM settings WHERE key IN (${ACCESS_SETTINGS.map(() => '?').join(',')})`, ...ACCESS_SETTINGS);
+    for (const row of snapshot.access) run(`INSERT INTO settings (key, value) VALUES (?, ?)`, row.key, row.value);
+  });
   if (!snapshot.users.length) return;
   tx(() => {
     run(`DELETE FROM sessions`);

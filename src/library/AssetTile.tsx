@@ -53,6 +53,10 @@ export function AssetTile({ asset, onOpen, natural, selectable, selected, onSele
   const [picking, setPicking] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const canDelete = useCan('library.delete');
+  const canFavorite = useCan('library.edit');
+  const canGenerate = useCan('studio.generate');
+  const canLink = useCan('memory.edit');
+  const canContent = useCan('content.edit');
   const isVideo = asset.kind === 'video';
 
   return (
@@ -133,10 +137,12 @@ export function AssetTile({ asset, onOpen, natural, selectable, selected, onSele
             menuOpen ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100',
           )}
         >
-          <TileButton label={asset.favorite ? 'Favorilerden çıkar' : 'Favorilere ekle'} active={asset.favorite} onClick={() => void toggleFavorite(asset)}>
-            <Heart className={cx(asset.favorite && 'fill-current')} />
-          </TileButton>
-          {!isVideo && (
+          {canFavorite && (
+            <TileButton label={asset.favorite ? 'Favorilerden çıkar' : 'Favorilere ekle'} active={asset.favorite} onClick={() => void toggleFavorite(asset)}>
+              <Heart className={cx(asset.favorite && 'fill-current')} />
+            </TileButton>
+          )}
+          {!isVideo && canGenerate && (
             <>
               <TileButton label="Bunu düzenle" onClick={() => act.edit(asset)}>
                 <Pencil />
@@ -168,10 +174,10 @@ export function AssetTile({ asset, onOpen, natural, selectable, selected, onSele
               </button>
             )}
             items={[
-              { label: 'Kişileri seç…', icon: <ScanFace />, onSelect: () => useUI.getState().openPeople(asset), hidden: isVideo },
-              { label: 'Referans olarak ekle…', icon: <UserPlus />, onSelect: () => setPicking(true), hidden: isVideo },
-              { label: 'Gönderi oluştur', icon: <Newspaper />, onSelect: () => void act.toPost(asset) },
-              { label: 'Tasarım editöründe aç', icon: <LayoutTemplate />, onSelect: () => void act.toDesign(asset), hidden: isVideo },
+              { label: 'Kişileri seç…', icon: <ScanFace />, onSelect: () => useUI.getState().openPeople(asset), hidden: isVideo || !canLink },
+              { label: 'Referans olarak ekle…', icon: <UserPlus />, onSelect: () => setPicking(true), hidden: isVideo || !canLink },
+              { label: 'Gönderi oluştur', icon: <Newspaper />, onSelect: () => void act.toPost(asset), hidden: !canContent },
+              { label: 'Tasarım editöründe aç', icon: <LayoutTemplate />, onSelect: () => void act.toDesign(asset), hidden: isVideo || !canContent },
               'divider',
               { label: 'Çöp kutusuna taşı', icon: <Trash2 />, danger: true, onSelect: () => void trashAssets([asset.id]), hidden: !canDelete },
             ]}

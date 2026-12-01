@@ -123,7 +123,7 @@ export function pruneSessions(): void {
   run(`DELETE FROM sessions WHERE expires_at <= ?`, now());
 }
 
-function describeDevice(agent: string): string {
+export function describeDevice(agent: string): string {
   const browser = /Edg\//.test(agent) ? 'Edge'
     : /OPR\//.test(agent) ? 'Opera'
     : /Firefox\//.test(agent) ? 'Firefox'

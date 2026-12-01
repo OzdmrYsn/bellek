@@ -53,22 +53,25 @@ export async function toggleFavorite(asset: Asset): Promise<void> {
   }
 }
 
-export async function trashAssets(ids: string[]): Promise<void> {
-  if (!ids.length) return;
+/** Seçilenleri çöp kutusuna taşır; başarılı olursa `true`. */
+export async function trashAssets(ids: string[]): Promise<boolean> {
+  if (!ids.length) return false;
   const done = await attempt(() => api.post('/api/assets/bulk', { ids, action: 'delete' }));
-  if (!done) return;
+  if (!done) return false;
   void queryClient.invalidateQueries({ queryKey: ['assets'] });
   void queryClient.invalidateQueries({ queryKey: ['entity'] });
   void refreshApp();
   toast(ids.length === 1 ? 'Çöp kutusuna taşındı.' : `${ids.length} öğe çöp kutusuna taşındı.`, 'info', {
     label: 'Geri al',
     run: () =>
-      void api.post('/api/assets/bulk', { ids, action: 'restore' }).then(() => {
+      void attempt(() => api.post('/api/assets/bulk', { ids, action: 'restore' }), 'Geri alındı.').then((restored) => {
+        if (!restored) return;
         void queryClient.invalidateQueries({ queryKey: ['assets'] });
         void queryClient.invalidateQueries({ queryKey: ['entity'] });
         void refreshApp();
       }),
   });
+  return true;
 }
 
 function fitCanvas(asset: Asset): { width: number; height: number } {

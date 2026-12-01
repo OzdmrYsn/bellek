@@ -28,6 +28,18 @@ npm run app        # ~/Applications/Bellek.app kurar
 
 Bellek'i Spotlight'tan ya da Uygulamalar klasöründen çift tıklayarak açarsınız; Dock'a sürükleyebilirsiniz. Uygulama küçük bir başlatıcıdır: sunucu çalışmıyorsa başlatır, hazır olunca tarayıcıda açar. İlk açılışta macOS, proje klasörüne (ör. Belgeler) erişim izni sorabilir; bir kez **İzin Ver** demeniz yeterlidir. Sunucu arka planda çalışmayı sürdürür; durdurmak için `npm run stop`. Günlük `~/Library/Logs/Bellek.log` dosyasındadır. Proje klasörünü taşırsanız `npm run app` komutunu yeniden çalıştırın; kaldırmak için uygulamayı çöpe atmanız yeterlidir.
 
+### Kodu güncelledikten sonra
+
+Kod değiştiğinde (`git pull`, bir dalı birleştirme ya da dal değiştirme) çalışan Bellek eski kodla çalışmayı sürdürür. Yeni sürüme geçmek için:
+
+```bash
+npm install        # yeni bir paket eklendiyse gerekir; zararı yok
+npm run build      # arayüzü yeniden derler
+npm run stop       # çalışan sunucuyu durdurur
+```
+
+Sonra Bellek'i her zamanki gibi açın (`npm start` ya da masaüstü uygulaması). Yeni sürüm veritabanında değişiklik gerektiriyorsa ilk açılışta kendiliğinden yükseltilir; hemen öncesinde `backups/` klasörüne adında `surum` ve eski sürüm numarası geçen bir kopya alınır (Ayarlar → Veri ve yedekleme'den o kopyaya dönebilirsiniz). Yükseltme yalnızca tablo ve sütun ekler; gerekirse önceki sürümün kodu da yükseltilmiş veritabanını açar. Neyin değiştiğini kenar çubuğundaki **Yenilikler** sayfası anlatır.
+
 ## Neler var
 
 - **Stüdyo** — Sohbet. `@` yazınca hafızadaki kişi ve markalar listelenir; anılanların referans fotoğrafları ve bilgileri isteğe eklenir. Kipler: Otomatik, Metin, Görsel, Video, Gönderi. Görsel kipinde birden fazla model seçip aynı istemi yan yana karşılaştırabilirsiniz.
@@ -38,10 +50,33 @@ Bellek'i Spotlight'tan ya da Uygulamalar klasöründen çift tıklayarak açars�
 - **İçerik ve Takvim** — Gönderi taslakları, platform önizlemesi, metin yeniden yazma ve etiket önerisi; sürükle-bırak takvim; tarih aralığı için yapay zekâyla içerik planı.
   - **Kampanya paketi** — Tek briften her platforma, o platformun diline ve görsel ölçüsüne uygun ayrı bir gönderi. Bir tasarım düzeni seçerseniz görseller hazır olunca başlık, gerçek logonuz ve marka renkleriniz üzerine yerleştirilir.
   - **Kaydırmalı gönderi** — Kareleri yapay zekâ yazar ya da siz yazarsınız; marka renkleri ve yazı tipiyle görsele çevrilir.
-  - **Onay bağlantısı** — Müşteriniz gönderiyi hesap açmadan görür, onaylar ya da düzeltme ister.
+  - **Onay bağlantısı** — Müşteriniz gönderiyi hesap açmadan görür, onaylar ya da düzeltme ister. Bir kampanyanın bütün gönderileri için tek bağlantı da açabilirsiniz; müşteri her gönderiye ayrı karar verir.
   - **Yayın sonuçları** — Erişim, beğeni, kaydetme gibi sayıları girin; **İçgörü çıkar** neyin işe yaradığını hafızaya not olarak önerir.
 - **Tasarım** — Katmanlı editör: üretilen görselin üzerine gerçek logonuzu, tam renk kodlarınızı ve hatasız metni yerleştirip PNG olarak dışa aktarırsınız. Tuval hazır boyutlardan ya da özel piksel ölçüsünden açılır.
-- **Bütçe** — Ayarlar → Kullanım: bu ayın tahmini harcaması, model başına döküm ve birim fiyatlar. Aylık sınır verirseniz, sınıra ulaşılınca yeni üretimler durur.
+- **Bütçe** — Ayarlar → Kullanım: bu ayın tahmini harcaması, model başına döküm ve birim fiyatlar. Aylık sınır verirseniz, sınıra ulaşılınca yeni üretimler durur; %80'e ve sınıra gelince bildirim gelir.
+- **Bildirimler** — Kenar çubuğundaki zil: müşteri onayı ya da düzeltme isteği, 3 gündür yanıtsız onay bağlantısı, yayın zamanı gelen gönderi, size atanan gönderi, biten ya da başarısız video, bütçe eşikleri, gönderide sizi anan yorum, takıma katılan üye, yedekleme sorunları, yeni cihazdan giriş ve pazartesi sabahları haftanın özeti. Sekme arka plandayken masaüstü bildirimi de çıkabilir. Her üye hangi türleri alacağını Ayarlar › Hesabım › Bildirimler'den seçer; güvenlik ve giriş uyarıları kapatılamaz.
+- **Yayın öncesi denetim** — Gönderi editöründe platform kurallarına göre engel ve uyarı listesi (karakter ve etiket sınırı, zorunlu görsel ya da video, görsel oranı, alt metin, tarih, müşteri kararı); İçerik listesinde “Yayına hazır değil” süzgeci. Yayın zamanı bildirimi ve `post.due` webhook’u (`ready`, `problems`) da bunu bilir.
+- **Hafıza kaydını taşı** — Kayıt sayfasında “Dışa aktar (.zip)”: tanım, marka kiti, görseller (rolleri ve notlarıyla), kapak ve notlar tek dosyada; başka bir Bellek'te Hafıza → “İçe aktar” ile açılır, her zaman yeni kayıt olarak.
+- **İstem kütüphanesi** — Sık kullanılan istemleri kaydedip stüdyoda yazma alanının yanındaki kitap simgesinden tek tıkla ekleyin; Hafıza → İstemler'den yönetin.
+- **Boyut paketi** — Bir görselden tüm platform ölçülerinde kopya: akıllı kırpma, bulanık zemin ya da marka renginde düz zemin. Yerelde, ücretsiz çalışır.
+- **Koleksiyonlar** — Kütüphanedeki dosyaları adlandırılmış koleksiyonlarda toplayın ve süzün.
+- **Benzer ve yinelenen görseller** — Her görselin algısal parmak izi çıkarılır; görseli açınca benzerleri görünür, Kütüphane → ⋯ → “Yinelenenleri bul” kopyaları gruplar. Gönderide, tasarımda ya da hafızada kullanılan dosyalar silinmek üzere önerilmez. Yerelde, ücretsiz çalışır.
+- **Marka uyumu ve kılavuz** — Gönderi editöründe metnin markaya uyumu (emoji, yasaklı sözler, imza etiketleri anında; ton ve kurallar yapay zekâyla, puan ve düzeltilmiş öneriyle). Her marka için yazdırılabilir tek sayfalık marka kılavuzu.
+- **Ekip yorumları** — Gönderilerde takım içi yorum ve takım arkadaşını anma; müşteri onay sayfasında görünmez.
+- **Takvimde boş günler** — Önümüzdeki 14 günde gönderisi olmayan günler işaretli; tıklayınca o güne gönderi açılır.
+- **Kullanılmayan dosyalar** — Kütüphane › “Kullanılmayanları bul”: hiçbir yerde kullanılmayan, favori olmayan eski dosyaları listeler, çöp kutusuna taşır (geri alınabilir).
+- **Etiket setleri** — Sık kullanılan etiket grupları; editörde “Setler”den tek tıkla eklenir, markaya bağlanabilir ve marka kitiyle taşınır.
+- **Alt metin** — Gönderi görselleri için erişilebilirlik açıklaması; yapay zekâ önerir, siz düzeltirsiniz. Onay sayfasında, CSV'de ve hafıza kaydı taşırken de gider.
+- **Eşzamanlı düzenleme** — Gönderi açıkken başkası metni değiştirirse editör anında güncellenir; ikiniz de aynı alana yazıyorsanız kayıt durur ve hangi metnin kalacağını siz seçersiniz.
+- **Sürüm geçmişi** — Gönderinin başlık, metin, etiket, görsel tarifi ve notlarının son 20 hâli; kelime düzeyinde fark ve tek tıkla eski sürüme dönüş. Yapay zekânın yazdıkları ayrı sürüm olarak tutulur.
+- **Çoğalt, uyarla, şablon** — Bir gönderiyi kopyalayın, başka platforma uyarlayın (metin o platformun diline göre yeniden yazılabilir) ya da şablon olarak kaydedip İçerik → “Şablondan” ile yeni taslak açın.
+- **Toplu işlemler ve sorumlu** — İçerik listesinde birden fazla gönderi seçip durumunu, markasını, sorumlusunu değiştirin, tarihlerini kaydırın ya da silin. Her gönderiye bir sorumlu atanır; atanana bildirim gider, “Bana atananlar” süzgeciyle kendi işlerinizi görürsünüz.
+- **Sonuçlar** — Yayınlanan gönderilere girilen sayıların panosu: erişim, etkileşim oranı, haftalık grafik, platform karşılaştırması, en iyi gönderiler.
+- **Tablo ve takvim** — Gönderileri CSV olarak indirin ya da Excel/E-Tablolar'dan toplu içe aktarın. Takvimi `.ics` olarak indirin ya da Apple/Google Takvim'e abone olun.
+- **Entegrasyonlar** — Ayarlar → Entegrasyonlar: olayları (yayın zamanı geldi, müşteri onayladı, üretim bitti…) imzalı webhook'larla Zapier, Make ya da n8n'e iletin; örneğin zamanı gelen gönderiyi otomatik paylaşın.
+- **Sohbeti dışa aktar** — Bir sohbeti Markdown olarak ya da ürettiği görsellerle birlikte ZIP olarak indirin.
+- **Güvenlik uyarıları** — Yedek alınamazsa, ayna klasöre yazılamazsa ya da veritabanında bozukluk bulunursa veriyi yönetenlere; hesabınıza yeni bir cihazdan girilirse size bildirim gelir.
+- **Yenilikler** — Her güncellemede neyin değiştiği uygulamanın içinde, kenar çubuğundaki **Yenilikler** sayfasında yazar. Aynı metin `GUNCELLEMELER.md` dosyasındadır. Klavye kısayolları için `?` tuşuna basın.
 
 ## Verileriniz
 
@@ -102,13 +137,16 @@ Takım arkadaşlarınızın kendi bilgisayarlarından girebilmesi için Bellek'i
 | `BELLEK_PASSWORD` | Kurulum kodu. İlk hesap normalde yalnızca Bellek'in çalıştığı bilgisayardan açılır; bu değer verilirse ilk hesap başka bir bilgisayardan da bu kodla açılabilir. Hesap açıldıktan sonra kullanılmaz |
 | `BELLEK_DATA_DIR` | Veri klasörünü başka bir yere taşır |
 | `BELLEK_MOCK=1` | Anahtarsız deneme sağlayıcısını açar; sahte çıktılarla tüm akışı sınamak içindir |
+| `BELLEK_DIST_DIR` | Derlenmiş arayüzün klasörü (varsayılan `dist/`) |
+| `BELLEK_DUE_INTERVAL_MS` | Yayın zamanı ve haftalık özet denetiminin sıklığı (varsayılan 30 sn; testler kısaltır) |
+| `BELLEK_WEBHOOK_COALESCE_MS` | Art arda gelen “güncellendi” olaylarının tek webhook'a birleştirilme süresi (varsayılan 6 sn) |
 
 ## Onay bağlantısını paylaşmak
 
 Onay bağlantıları Bellek'in kendi sunucusundan açılır. Varsayılan kurulumda Bellek yalnızca bu bilgisayarı dinler; bağlantı da yalnızca bu bilgisayarda çalışır. Başkasına göndermek için iki yol var:
 
 - **Aynı ağdaki biri:** Bellek'i `HOST=0.0.0.0 npm start` ile başlatın ve bağlantıdaki `127.0.0.1` yerine bilgisayarınızın ağ adresini yazın.
-- **İnternetteki biri:** Bellek'i bir tünelle (Cloudflare Tunnel, Tailscale Funnel, ngrok) dışarı açın ve bağlantının başındaki adresi tünel adresiyle değiştirin. Önce takım sahibi hesabını bu bilgisayardan oluşturmuş olun.
+- **İnternetteki biri:** Bellek'i bir tünelle (Cloudflare Tunnel, Tailscale Funnel, ngrok) dışarı açın ve bağlantının başındaki adresi tünel adresiyle değiştirin. Önce takım sahibi hesabını bu bilgisayardan oluşturmuş olun. Tünelden yalnızca onay sayfası ve takvim aboneliği açılır; stüdyonun geri kalanı bu bilgisayara kapalı kalır.
 
 Stüdyoyu hesaplar korur; onay sayfası bilerek hesapsızdır, çünkü müşterinizin hesabı yoktur. Bağlantıdaki uzun anahtar yalnızca o tek gönderiyi ve görsellerini açar, tahmin edilemez ve **Bağlantıyı kapat** ile anında geçersiz olur.
 
@@ -124,8 +162,12 @@ Stüdyoyu hesaplar korur; onay sayfası bilerek hesapsızdır, çünkü müşter
 
 ```bash
 npm run typecheck                  # arayüz ve sunucu için tip denetimi
+npm test                           # birim ve uçtan uca testler (geçici veriyle, deneme sağlayıcısıyla)
+npm run guncellemeler              # shared/changelog.ts'ten GUNCELLEMELER.md'yi yeniden üretir
 BELLEK_MOCK=1 BELLEK_DATA_DIR=/tmp/bellek-deneme npm run dev   # anahtarsız, ayrı veriyle deneme
 ```
+
+`npm test` her koşuda boş bir port ve geçici bir veri klasöründe kendi deneme sunucusunu açar; gerçek hafızaya dokunmaz. Yeni bir değişiklik yaptığınızda `shared/changelog.ts` dosyasına bir madde ekleyip `npm run guncellemeler` çalıştırın; test, iki dosyanın uyumlu olduğunu denetler.
 
 - `server/` — Express sunucusu, SQLite (`node:sqlite`), üretim kuyruğu, sağlayıcı bağdaştırıcıları (`server/providers/`), sohbet yönetmeni (`server/ai/`).
 - `src/` — React arayüzü.

@@ -2,12 +2,17 @@ import { Router } from 'express';
 import type { EntityAssetRole } from '../../shared/types.ts';
 import { extractBrand, generateProfile, importBrandSite, learnFromFavorites } from '../ai/tasks.ts';
 import {
-  NotFound, createEntity, createMemory, deleteEntity, deleteMemory, getEntityDetail, linkAssets, listEntities,
+  Invalid, NotFound, createEntity, createMemory, deleteEntity, deleteMemory, getEntityDetail, linkAssets, listEntities,
   listMemories, reorderAssets, unlinkAsset, updateEntity, updateLink, updateMemory, type EntityInput,
 } from '../repo/entities.ts';
+import multer from 'multer';
+import path from 'node:path';
+import { paths } from '../config.ts';
 import { query } from './library.ts';
+import { importEntityKit, writeEntityKit } from '../entityKit.ts';
+import { slugify } from '../conversationExport.ts';
 import { triggerIntegrationEvent } from '../integrations.ts';
-import { actorOf, need } from '../middleware/auth.ts';
+import { actorOf, need, needAny } from '../middleware/auth.ts';
 import { getEntity, getMemory } from '../repo/entities.ts';
 import { logActivity } from '../repo/teams.ts';
 
@@ -23,6 +28,34 @@ entityRouter.post('/', need('memory.edit'), (req, res) => {
   const entity = createEntity(body);
   void triggerIntegrationEvent('entity.created', { entityId: entity.id, entity });
   res.status(201).json(entity);
+});
+
+// Hafıza kaydını başka bir Bellek'e taşımak için tek dosya. Kaydı görebilen herkes
+// dışa aktarabilir (görseller zaten indirilebilir). İçe aktarma kayıt açar ve kütüphaneye
+// dosya ekler; ikisinin yetkisi de gerekir (yükleme ile aynı: dosya yükleyebilen biri).
+const kitUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, done) => done(null, paths.tmp),
+    filename: (_req, file, done) => done(null, `kayit-yukleme-${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(file.originalname).slice(0, 8)}`),
+  }),
+  // Dışa aktarılan kayıtta dosyalar toplamda 8 GB'ye kadar olabilir.
+  limits: { fileSize: 8 * 1024 ** 3, files: 1 },
+});
+
+entityRouter.post('/import', need('memory.edit'), needAny('library.edit', 'studio.generate', 'content.edit'), kitUpload.single('file'), async (req, res) => {
+  if (!req.file) throw new Invalid('Bir hafıza kaydı (.zip) seçin.');
+  const result = await importEntityKit(req.file.path);
+  logActivity(actorOf(req), 'memory.import', `“${result.entity.name}” kaydını içe aktardı (${result.files} dosya, ${result.memories} not).`);
+  void triggerIntegrationEvent('entity.created', { entityId: result.entity.id, entity: result.entity });
+  res.status(201).json(result);
+});
+
+entityRouter.get('/:id/export', async (req, res) => {
+  const detail = getEntityDetail(req.params.id);
+  if (!detail || detail.deletedAt) throw new NotFound('Varlık bulunamadı.');
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${slugify(detail.name) || 'kayit'}.bellek.zip"`);
+  await writeEntityKit(detail, res);
 });
 
 entityRouter.get('/:id', (req, res) => {

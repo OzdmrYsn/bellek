@@ -29,12 +29,18 @@ async function parse<T>(response: Response): Promise<T> {
   return body as T;
 }
 
+/**
+ * Bu sekmenin kimliği. Her istekle gider; sunucu canlı olaylarda geri yollar ki açık
+ * bir editör kendi kaydettiğini başkasının değişikliği sanmasın.
+ */
+export const TAB_ID = Math.random().toString(36).slice(2, 12).padEnd(6, '0');
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
       method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: { 'X-Bellek-Sekme': TAB_ID, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {

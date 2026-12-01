@@ -194,6 +194,7 @@ function toJob(row: Row): Job {
     conversationId: (row.conversation_id as string | null) ?? null,
     messageId: (row.message_id as string | null) ?? null,
     postId: (row.post_id as string | null) ?? null,
+    userId: (row.user_id as string | null) ?? null,
     createdAt: String(row.created_at),
     startedAt: (row.started_at as string | null) ?? null,
     finishedAt: (row.finished_at as string | null) ?? null,
@@ -249,13 +250,15 @@ export function saveJob(
     status?: JobStatus; stage?: string | null; progress?: number | null; error?: string | null; assetIds?: string[];
     externalId?: string | null; externalMeta?: Record<string, unknown> | null; input?: JobInput;
     startedAt?: string; finishedAt?: string;
+    /** İşin harcaması ve çıktıları kime yazılır. */
+    userId?: string | null;
   },
 ): Job {
   const row = get<Row>(`SELECT * FROM jobs WHERE id = ?`, id);
   if (!row) throw new NotFound('İş bulunamadı.');
   run(
     `UPDATE jobs SET status = ?, stage = ?, progress = ?, error = ?, asset_ids = ?, external_id = ?, external_meta = ?,
-            input = ?, started_at = ?, finished_at = ? WHERE id = ?`,
+            input = ?, started_at = ?, finished_at = ?, user_id = ? WHERE id = ?`,
     patch.status ?? row.status,
     patch.stage !== undefined ? patch.stage : row.stage,
     patch.progress !== undefined ? patch.progress : row.progress,
@@ -266,6 +269,7 @@ export function saveJob(
     patch.input !== undefined ? JSON.stringify(patch.input) : row.input,
     patch.startedAt ?? row.started_at,
     patch.finishedAt ?? row.finished_at,
+    patch.userId !== undefined ? patch.userId : row.user_id,
     id,
   );
   const job = getJob(id)!;

@@ -270,7 +270,7 @@ export function ResultsSection({ post, queue, flush, hasText }: { post: Post; qu
 export function ReviewSection({ post, local, flush }: { post: Post; local: boolean; flush: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const review = post.review;
-  const url = review ? `${window.location.origin}/onay/${review.token}` : '';
+  const url = review?.token ? `${window.location.origin}/onay/${review.token}` : '';
 
   const call = async (run: () => Promise<Post>) => {
     setBusy(true);
@@ -287,7 +287,7 @@ export function ReviewSection({ post, local, flush }: { post: Post; local: boole
   };
 
   return (
-    <section aria-label="Onay">
+    <section id="gonderi-onay" aria-label="Onay">
       <div className="mb-2 flex items-end justify-between gap-3">
         <span className="label !mb-0">Onay</span>
         {review && (
@@ -315,6 +315,16 @@ export function ReviewSection({ post, local, flush }: { post: Post; local: boole
               {review.comment && <p className="mt-1 whitespace-pre-wrap text-ink">“{review.comment}”</p>}
             </Notice>
           )}
+          {review.campaign ? (
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <p className="hint max-w-[30rem]">
+                {review.status === 'pending' ? 'Kampanya onay bağlantısıyla müşteriye soruldu; yanıt bekleniyor.' : 'Karar kampanya onay bağlantısından geldi.'} Bu gönderiyi ayrıca tek başına göndermek isterseniz ayrı bir bağlantı açın.
+              </p>
+              <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={open}>
+                {busy ? <Spinner /> : <Link2 />} Ayrı bağlantı oluştur
+              </button>
+            </div>
+          ) : (
           <div className="flex flex-wrap items-center gap-2">
             <input className="input !h-9 min-w-56 flex-1 font-mono !text-[0.8rem]" readOnly aria-label="Onay bağlantısı" value={url} onFocus={(event) => event.currentTarget.select()} />
             <button type="button" className="btn btn-outline btn-sm !h-9" onClick={async () => (await copyText(url)) && toast('Bağlantı kopyalandı.', 'ok')}>
@@ -329,6 +339,7 @@ export function ReviewSection({ post, local, flush }: { post: Post; local: boole
               Bağlantıyı kapat
             </button>
           </div>
+          )}
           {local && (
             <p className="hint">
               Bellek şu an yalnızca bu bilgisayardan açılıyor; bu bağlantı da öyle. Başkasına göndermek için Bellek'i ağa açın: README'deki “Onay bağlantısını paylaşmak” bölümüne bakın.

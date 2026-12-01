@@ -1,10 +1,15 @@
 import { Router } from 'express';
 import { paths } from '../config.ts';
-import type { MessageOptions, MontageSpec } from '../../shared/types.ts';
+import { run, tx } from '../db.ts';
+import { currentTab } from '../context.ts';
+import { emit } from '../events.ts';
+import { POST_STATUSES } from '../../shared/platforms.ts';
+import type { Job, MessageOptions, MontageSpec, Post } from '../../shared/types.ts';
 import { regenerateTurn, startTurn, stopTurn } from '../ai/orchestrator.ts';
 import {
-  createCampaignPack, enhancePrompt, generatePostImage, planPosts, postInsights, rewriteCaption, suggestHashtags,
+  brandCheck, createCampaignPack, duplicatePost, enhancePrompt, type DuplicateInput, generatePostImage, planPosts, postInsights, rewriteCaption, suggestHashtags,
   writeSlides, type CampaignInput, type PlanInput,
+  suggestAltText,
 } from '../ai/tasks.ts';
 import { cancelJob, createGenerationJob, createMontageJob, retryJob, type GenerationSpec } from '../jobs.ts';
 import { speechOptions } from '../media/speech.ts';
@@ -13,19 +18,25 @@ import {
   updateConversation,
 } from '../repo/chat.ts';
 import {
-  closeReview, createDesign, createPost, decideReview, deleteDesign, deletePost, getCampaign, getDesign, getPost,
-  listCampaigns, listDesigns, listPosts, openReview, renameCampaign, reviewAsset, reviewView, updateDesign,
+  assertAssignable, assignPost, campaignItemView, campaignReviewLink, campaignReviewToken, campaignReviewView, closeCampaignReview, closeReview, openCampaignReview, createDesign, createPost, decideReview, deleteDesign, deletePost, getCampaign, getDesign, getPost, getPosts,
+  listCampaigns, listDesigns, listPosts, openReview, renameCampaign, reviewAsset, reviewPostId, reviewView, updateDesign,
   updatePost, type DesignInput, type PostInput,
 } from '../repo/content.ts';
-import { NotFound } from '../repo/entities.ts';
+import { Invalid, NotFound, getEntity } from '../repo/entities.ts';
+import { exportPostsCsv, importPostsCsv } from '../postsCsv.ts';
 import { getAssetRow } from '../storage.ts';
-import { query } from './library.ts';
+import { cleanAltText, query } from './library.ts';
 import { triggerIntegrationEvent } from '../integrations.ts';
+import { notify, notifyAssigned, notifyComment, notifyReview } from '../notifications.ts';
+import { addComment, editComment, getComment, listComments, removeComment } from '../repo/comments.ts';
+import { getRevision, listRevisions, type PostText } from '../repo/revisions.ts';
 import { assertConversation, conversationAccess, conversationOfMessage, conversationOwnerFilter } from '../access.ts';
 import { can } from '../../shared/permissions.ts';
-import { actorOf, need } from '../middleware/auth.ts';
+import { actorOf, assertCan, need } from '../middleware/auth.ts';
 import { getConversation } from '../repo/chat.ts';
-import { logActivity } from '../repo/teams.ts';
+import { getMember, logActivity, type Actor } from '../repo/teams.ts';
+import { conversationMarkdown, slugify, writeConversationZip } from '../conversationExport.ts';
+import { Forbidden } from '../auth.ts';
 
 export const conversationRouter = Router();
 export const messageRouter = Router();
@@ -56,6 +67,29 @@ conversationRouter.get('/:id', (req, res) => {
   const detail = getConversationDetail(req.params.id);
   if (!detail || detail.deletedAt) throw new NotFound('Sohbet bulunamadı.');
   res.json(detail);
+});
+
+/** Sohbetin dökümü: `export.md` tek dosya (görseller Bellek'e bağlantı), `export.zip` görselleriyle birlikte. */
+conversationRouter.get('/:id/export.:format', async (req, res) => {
+  const format = req.params.format;
+  if (format !== 'md' && format !== 'zip') throw new NotFound('Böyle bir biçim yok.');
+  assertConversation(actorOf(req), req.params.id, 'read');
+  const detail = getConversationDetail(req.params.id);
+  if (!detail || detail.deletedAt) throw new NotFound('Sohbet bulunamadı.');
+  const author = detail.userId ? getMember(detail.userId) : undefined;
+  const authorName = author?.name || 'Takım';
+  const name = `${slugify(detail.title || 'sohbet')}-${new Date().toISOString().slice(0, 10)}`;
+  if (format === 'md') {
+    const proto = req.headers['x-forwarded-proto'] === 'https' || req.secure ? 'https' : 'http';
+    const base = req.headers.host ? `${proto}://${req.headers.host}` : '';
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}.md"`);
+    res.send(conversationMarkdown(detail, authorName, (asset) => `${base}${asset.url}`));
+    return;
+  }
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}.zip"`);
+  await writeConversationZip(detail, authorName, res);
 });
 
 conversationRouter.patch('/:id', (req, res) => {
@@ -131,16 +165,33 @@ jobRouter.get('/:id', (req, res) => {
   res.json(job);
 });
 
-jobRouter.post('/:id/cancel', need('studio.generate'), (req, res) => {
-  const job = cancelJob(req.params.id);
+/**
+ * Bir işi kim durdurup yeniden başlatabilir: başlatan üye ve takım sahibi her zaman.
+ * Sohbetteki işlerde o sohbete yazabilen; gönderi görsellerinde içerik hazırlayabilen
+ * (gönderiler takımın ortak malıdır). Kütüphane araçları ve montaj başlatanındır.
+ */
+function assertJobControl(actor: Actor, jobId: string): Job {
+  const job = getJob(jobId);
   if (!job) throw new NotFound('İş bulunamadı.');
-  res.json(job);
+  if (actor.role === 'owner' || job.userId === actor.id) return job;
+  if (job.conversationId) {
+    const access = conversationAccess(actor, job.conversationId);
+    if (access === 'none') throw new NotFound('İş bulunamadı.');
+    if (access === 'write') return job;
+  } else if (job.postId && can(actor, 'content.edit')) {
+    return job;
+  }
+  throw new Forbidden('Bu üretimi başka bir üye başlattı; yalnızca o üye ya da takım sahibi durdurup yeniden başlatabilir.');
+}
+
+jobRouter.post('/:id/cancel', need('studio.generate'), (req, res) => {
+  assertJobControl(actorOf(req), req.params.id);
+  res.json(cancelJob(req.params.id));
 });
 
 jobRouter.post('/:id/retry', need('studio.generate'), (req, res) => {
-  const job = retryJob(req.params.id);
-  if (!job) throw new NotFound('İş bulunamadı.');
-  res.json(job);
+  assertJobControl(actorOf(req), req.params.id);
+  res.json(retryJob(req.params.id));
 });
 
 /** Sohbet dışından doğrudan üretim (tasarım editörü, hızlı eylemler). */
@@ -192,6 +243,8 @@ generateRouter.post('/enhance', need('studio.generate'), async (req, res) => {
 // ───────────────────────── Gönderiler ─────────────────────────
 
 postRouter.get('/', (req, res) => {
+  // "assignee=me" oturumdaki üyenin kendisidir.
+  const assignee = query(req, 'assignee');
   res.json(
     listPosts({
       from: query(req, 'from') || undefined,
@@ -199,8 +252,104 @@ postRouter.get('/', (req, res) => {
       brandId: query(req, 'brand') || undefined,
       status: query(req, 'status') || undefined,
       campaignId: query(req, 'campaign') || undefined,
+      assigneeId: assignee === 'me' ? actorOf(req).id : assignee || undefined,
     }),
   );
+});
+
+/** Gönderilerin tablo dökümü (Excel ve E-Tablolar açar). */
+postRouter.get('/export.csv', (req, res) => {
+  const proto = req.headers['x-forwarded-proto'] === 'https' || req.secure ? 'https' : 'http';
+  const csv = exportPostsCsv(
+    { brandId: query(req, 'brand') || undefined, from: query(req, 'from') || undefined, to: query(req, 'to') || undefined },
+    req.headers.host ? `${proto}://${req.headers.host}` : '',
+    query(req, 'ayirici') === 'noktali' ? ';' : ',',
+  );
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="bellek-gonderiler-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(csv);
+});
+
+/** Tablodan toplu gönderi. `commit` olmadan yalnızca denetler ve önizleme döndürür; bir satırda hata varsa hiçbiri eklenmez. */
+postRouter.post('/import', need('content.edit'), (req, res) => {
+  const body = (req.body ?? {}) as { csv?: unknown; commit?: unknown };
+  if (typeof body.csv !== 'string' || !body.csv.trim()) throw new Invalid('İçe aktarılacak tabloyu seçin.');
+  if (body.csv.length > 2_000_000) throw new Invalid('Tablo çok büyük (en fazla 2 MB).');
+  const result = importPostsCsv(body.csv, body.commit === true);
+  if (result.created) {
+    logActivity(actorOf(req), 'content.import', `Tablodan ${result.created} gönderi içe aktardı.`);
+    for (const post of getPosts(result.createdIds)) void triggerIntegrationEvent('post.created', { postId: post.id, post });
+  }
+  res.json(result);
+});
+
+const BULK_ACTIONS = ['status', 'brand', 'shift', 'delete', 'assign'] as const;
+const BULK_LIMIT = 1000;
+
+/**
+ * Seçili gönderilere tek seferde: durum, marka, tarihi gün kaydırma ya da çöp kutusu.
+ * Hepsi tek işlemde yapılır; biri bile bulunamazsa hiçbiri değişmez.
+ */
+postRouter.post('/bulk', (req, res) => {
+  const body = (req.body ?? {}) as { ids?: unknown; action?: unknown; status?: unknown; brandId?: unknown; days?: unknown; assigneeId?: unknown };
+  const action = BULK_ACTIONS.find((item) => item === body.action);
+  if (!action) throw new Invalid('Bilinmeyen toplu işlem.');
+  assertCan(req, action === 'delete' ? 'content.delete' : 'content.edit');
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((id): id is string => typeof id === 'string'))] : [];
+  if (!ids.length) throw new Invalid('Önce gönderi seçin.');
+  // Sessizce kesmek yerine reddet: “800 gönderi silinsin mi?” deyip 500'ünü silmek yanıltıcı olur.
+  if (ids.length > BULK_LIMIT) throw new Invalid(`Tek seferde en fazla ${BULK_LIMIT} gönderi seçilebilir.`);
+  const posts = getPosts(ids).filter((post) => !post.deletedAt);
+  if (posts.length !== ids.length) throw new NotFound('Seçilen gönderilerden bazıları bulunamadı; sayfayı yenileyip yeniden deneyin.');
+
+  let status: string | undefined;
+  let brandId: string | null | undefined;
+  const assignee = typeof body.assigneeId === 'string' && body.assigneeId ? body.assigneeId : null;
+  let days = 0;
+  if (action === 'assign') {
+    assertAssignable(assignee);
+  } else if (action === 'status') {
+    if (!POST_STATUSES.some((item) => item.id === body.status)) throw new Invalid('Geçersiz durum.');
+    status = String(body.status);
+  } else if (action === 'brand') {
+    brandId = typeof body.brandId === 'string' && body.brandId ? body.brandId : null;
+    if (brandId && !getEntity(brandId)) throw new NotFound('Marka bulunamadı.');
+  } else if (action === 'shift') {
+    days = Math.round(Number(body.days));
+    if (!Number.isFinite(days) || !days || Math.abs(days) > 365) throw new Invalid('Kaç gün kaydırılacağını yazın (en fazla 365).');
+  }
+
+  const changed = tx(() =>
+    posts.map((post) => {
+      if (action === 'delete') {
+        deletePost(post.id);
+        return post;
+      }
+      if (action === 'status') return updatePost(post.id, { status });
+      if (action === 'brand') return updatePost(post.id, { brandId });
+      if (action === 'assign') return assignPost(post.id, assignee);
+      if (!post.scheduledAt) return post;
+      // Takvim günüyle kaydır: yaz saati geçişinde de saat aynı kalır (sunucu kullanıcının bilgisayarında, yerel saatle çalışır).
+      const moved = new Date(post.scheduledAt);
+      moved.setDate(moved.getDate() + days);
+      return updatePost(post.id, { scheduledAt: moved.toISOString() });
+    }),
+  );
+  const actor = actorOf(req);
+  if (action === 'delete') {
+    logActivity(actor, 'content.delete', `${posts.length} gönderiyi toplu olarak sildi.`);
+    for (const post of posts) void triggerIntegrationEvent('post.deleted', { postId: post.id, post });
+  } else {
+    for (const post of changed) void triggerIntegrationEvent('post.updated', { postId: post.id, post });
+  }
+  if (action === 'assign' && assignee && assignee !== actor.id) {
+    const fresh = posts.filter((post) => post.assigneeId !== assignee);
+    if (fresh.length === 1) notifyAssigned(fresh[0].id, assignee, actor.name || actor.email);
+    else if (fresh.length > 1) {
+      notify([assignee], { kind: 'assigned', title: `${actor.name || actor.email} size ${fresh.length} gönderi atadı`, body: fresh.slice(0, 3).map((post) => post.title || 'Adsız gönderi').join(', '), link: '/icerik?sorumlu=ben' });
+    }
+  }
+  res.json({ ok: true, count: posts.length, skipped: action === 'shift' ? posts.filter((post) => !post.scheduledAt).length : 0 });
 });
 
 postRouter.post('/', need('content.edit'), (req, res) => {
@@ -223,11 +372,72 @@ postRouter.get('/:id', (req, res) => {
   res.json(post);
 });
 
+// ───────── Görsellerin alt metni ─────────
+
+postRouter.patch('/:id/alt-text', need('content.edit'), (req, res) => {
+  const body = (req.body ?? {}) as { assetId?: unknown; altText?: unknown; onlyIfEmpty?: unknown };
+  const post = getPost(req.params.id);
+  if (!post || post.deletedAt) throw new NotFound('Gönderi bulunamadı.');
+  const assetId = typeof body.assetId === 'string' ? body.assetId : '';
+  // Çöpteki dosya gönderide görünmez; ona yazılmaz.
+  if (!post.assets.some((asset) => asset.id === assetId)) throw new NotFound('Bu görsel gönderide yok.');
+  // Toplu öneri, arada elle ya da başka biri tarafından yazılmış alt metni ezmez.
+  const condition = body.onlyIfEmpty === true ? ` AND alt_text = ''` : '';
+  run(`UPDATE assets SET alt_text = ? WHERE id = ?${condition}`, cleanAltText(body.altText), assetId);
+  emit({ type: 'asset.changed' });
+  const next = getPost(post.id)!;
+  emit({ type: 'post.updated', post: next, by: actorOf(req).id, tab: currentTab() });
+  res.json(next);
+});
+
+postRouter.post('/:id/alt-text/suggest', need('content.edit', 'studio.generate'), async (req, res) => {
+  const assetId = String((req.body as { assetId?: unknown } | undefined)?.assetId ?? '');
+  res.json({ altText: await suggestAltText(req.params.id, assetId) });
+});
+
+// ───────── Metin sürümleri ─────────
+
+function postText(post: Post): PostText {
+  return { title: post.title, caption: post.caption, hashtags: JSON.stringify(post.hashtags), imagePrompt: post.imagePrompt, notes: post.notes };
+}
+
+postRouter.get('/:id/revisions', (req, res) => {
+  const post = getPost(req.params.id);
+  if (!post || post.deletedAt) throw new NotFound('Gönderi bulunamadı.');
+  res.json(listRevisions(post.id, postText(post)));
+});
+
+postRouter.post('/:id/revisions/:revisionId/restore', need('content.edit'), (req, res) => {
+  const post = getPost(req.params.id);
+  if (!post || post.deletedAt) throw new NotFound('Gönderi bulunamadı.');
+  const revision = getRevision(post.id, req.params.revisionId);
+  if (!revision) throw new NotFound('Bu sürüm artık yok; en eski sürümler 20 sürümden sonra silinir.');
+  const next = updatePost(post.id, {
+    title: revision.title, caption: revision.caption, hashtags: JSON.parse(revision.hashtags) as string[],
+    imagePrompt: revision.imagePrompt, notes: revision.notes,
+  }, 'restore');
+  void triggerIntegrationEvent('post.updated', { postId: next.id, post: next });
+  res.json(next);
+});
+
 postRouter.patch('/:id', need('content.edit'), (req, res) => {
-  const post = updatePost(req.params.id, req.body as PostInput);
+  const body = req.body as PostInput & { assigneeId?: string | null; textSource?: unknown };
+  // Geçersiz sorumlu, diğer alanlar kaydedilmeden önce reddedilir.
+  if (body.assigneeId !== undefined) assertAssignable(typeof body.assigneeId === 'string' && body.assigneeId ? body.assigneeId : null);
+  const before = getPost(req.params.id);
+  // Yapay zekânın yazdığı metin sürüm geçmişinde ayrı bir sürüm olur; önceki hâl kaybolmaz.
+  let post = updatePost(req.params.id, body, body.textSource === 'ai' ? 'ai' : 'edit');
+  if (body.assigneeId !== undefined) post = changeAssignee(actorOf(req), post.id, body.assigneeId, before?.assigneeId ?? null);
   void triggerIntegrationEvent('post.updated', { postId: post.id, post });
   res.json(post);
 });
+
+function changeAssignee(actor: Actor, postId: string, value: unknown, previous: string | null) {
+  const assigneeId = typeof value === 'string' && value ? value : null;
+  const post = assignPost(postId, assigneeId);
+  if (assigneeId && assigneeId !== previous && assigneeId !== actor.id) notifyAssigned(postId, assigneeId, actor.name || actor.email);
+  return post;
+}
 
 postRouter.delete('/:id', need('content.delete'), (req, res) => {
   const post = getPost(req.params.id);
@@ -249,6 +459,56 @@ postRouter.post('/:id/hashtags', need('content.edit', 'studio.generate'), async 
 postRouter.post('/:id/image', need('content.edit', 'studio.generate'), (req, res) => {
   const body = req.body as { prompt?: string; modelRef?: string | null; count?: number };
   res.status(201).json(generatePostImage(req.params.id, body));
+});
+
+/** Taslak kopya; başka platform seçilirse biçim değişir, `adapt` ile metin o platforma uyarlanır. */
+postRouter.post('/:id/duplicate', need('content.edit'), async (req, res) => {
+  const body = (req.body ?? {}) as DuplicateInput;
+  if (body.adapt) assertCan(req, 'studio.generate');
+  const post = await duplicatePost(req.params.id, { platform: body.platform, format: body.format, adapt: !!body.adapt });
+  void triggerIntegrationEvent('post.created', { postId: post.id, post });
+  res.status(201).json(post);
+});
+
+// ───────────────────────── Takım yorumları ─────────────────────────
+
+// Yorum herkesin hakkıdır: içerik hazırlayamayan bir onaylayıcı da görüş yazabilir.
+postRouter.get('/:id/comments', (req, res) => {
+  res.json(listComments(req.params.id));
+});
+
+postRouter.post('/:id/comments', (req, res) => {
+  const actor = actorOf(req);
+  const body = (req.body ?? {}) as { body?: unknown; mentions?: unknown };
+  const { comment, notify } = addComment(req.params.id, body);
+  notifyComment(req.params.id, actor.name || actor.email, comment.body, notify);
+  res.status(201).json(comment);
+});
+
+function assertCommentAuthor(req: Parameters<typeof actorOf>[0], commentId: string, allowModerator: boolean): void {
+  const actor = actorOf(req);
+  const comment = getComment(commentId);
+  if (!comment) throw new NotFound('Yorum bulunamadı.');
+  if (comment.userId === actor.id || actor.role === 'owner') return;
+  if (allowModerator && can(actor, 'content.delete')) return;
+  throw new Forbidden('Yalnızca kendi yorumunuzu değiştirebilirsiniz.');
+}
+
+postRouter.patch('/comments/:commentId', (req, res) => {
+  assertCommentAuthor(req, req.params.commentId, false);
+  res.json(editComment(req.params.commentId, (req.body as { body?: unknown })?.body));
+});
+
+postRouter.delete('/comments/:commentId', (req, res) => {
+  assertCommentAuthor(req, req.params.commentId, true);
+  removeComment(req.params.commentId);
+  res.json({ ok: true });
+});
+
+/** Metni markanın sesine ve kurallarına göre denetler; düzenlenmekte olan taslak da gönderilebilir. */
+postRouter.post('/:id/brand-check', need('studio.generate'), async (req, res) => {
+  const body = (req.body ?? {}) as { caption?: string; hashtags?: string[] | string };
+  res.json(await brandCheck(req.params.id, { caption: typeof body.caption === 'string' ? body.caption : undefined, hashtags: body.hashtags }));
 });
 
 postRouter.post('/:id/slides', need('content.edit', 'studio.generate'), async (req, res) => {
@@ -290,6 +550,22 @@ campaignRouter.get('/:id', (req, res) => {
   res.json({ campaign, posts: listPosts({ campaignId: campaign.id }) });
 });
 
+/** Kampanyanın onay bağlantısı: müşteri tek bağlantıdan bütün gönderileri görür ve tek tek karar verir. */
+campaignRouter.get('/:id/review', (req, res) => {
+  res.json(campaignReviewLink(req.params.id));
+});
+
+campaignRouter.post('/:id/review', need('content.edit'), (req, res) => {
+  const link = openCampaignReview(req.params.id);
+  logActivity(actorOf(req), 'campaign.review', `“${getCampaign(req.params.id)?.title ?? 'Kampanya'}” için onay bağlantısı açtı.`);
+  res.status(201).json(link);
+});
+
+campaignRouter.delete('/:id/review', need('content.edit'), (req, res) => {
+  closeCampaignReview(req.params.id);
+  res.json(null);
+});
+
 campaignRouter.patch('/:id', need('content.edit'), (req, res) => {
   const campaign = renameCampaign(req.params.id, String((req.body as { title?: string }).title ?? ''));
   if (!campaign) throw new NotFound('Kampanya bulunamadı.');
@@ -298,30 +574,59 @@ campaignRouter.patch('/:id', need('content.edit'), (req, res) => {
 
 // ───────────────────────── Onay (dışarıya açık) ─────────────────────────
 
+reviewRouter.get('/kampanya/:token', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(campaignReviewView(req.params.token));
+});
+
+reviewRouter.post('/kampanya/:token/:postId', (req, res) => {
+  decideAndAnnounce(campaignReviewToken(req.params.token, req.params.postId), req.body as ReviewInput);
+  res.json(campaignItemView(req.params.token, req.params.postId));
+});
+
+reviewRouter.get('/kampanya/:token/media/:postId/:assetId', (req, res) => {
+  sendReviewAsset(res, reviewAsset(campaignReviewToken(req.params.token, req.params.postId), req.params.assetId));
+});
+
 reviewRouter.get('/:token', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(reviewView(req.params.token));
 });
 
-reviewRouter.post('/:token', (req, res) => {
-  const result = decideReview(req.params.token, req.body as { status?: string; reviewer?: string; comment?: string });
-  if (result.post) {
+type ReviewInput = { status?: string; reviewer?: string; comment?: string };
+
+/** Kararı yazar; gerçekten değiştiyse ekibe bildirim ve webhook gider. */
+function decideAndAnnounce(token: string, input: ReviewInput) {
+  const before = reviewView(token).review;
+  const result = decideReview(token, input);
+  // Aynı karar yeniden gönderilirse (sayfa yenileme, çift tık) ekip yeniden rahatsız edilmez.
+  const changed = before.status !== result.review.status || before.comment !== result.review.comment;
+  if (result.post && changed) {
+    notifyReview(reviewPostId(token), result.review);
     void triggerIntegrationEvent(
       result.review.status === 'approved' ? 'post.approved' : 'post.changes-requested',
       { review: result.review, post: result.post, brandName: result.brandName },
     );
   }
-  res.json(result);
-});
+  return result;
+}
 
-reviewRouter.get('/:token/media/:assetId', (req, res) => {
-  const row = getAssetRow(reviewAsset(req.params.token, req.params.assetId));
+function sendReviewAsset(res: import('express').Response, assetId: string): void {
+  const row = getAssetRow(assetId);
   if (!row) throw new NotFound('Dosya bulunamadı.');
   res.sendFile(String(row.path), {
     root: paths.media,
     dotfiles: 'allow',
     headers: { 'Content-Type': String(row.mime), 'Cache-Control': 'private, max-age=600' },
   });
+}
+
+reviewRouter.post('/:token', (req, res) => {
+  res.json(decideAndAnnounce(req.params.token, req.body as ReviewInput));
+});
+
+reviewRouter.get('/:token/media/:assetId', (req, res) => {
+  sendReviewAsset(res, reviewAsset(req.params.token, req.params.assetId));
 });
 
 // ───────────────────────── Tasarımlar ─────────────────────────

@@ -176,6 +176,18 @@ function taskReply(request: TextRequest): string | null {
       { label: 'Sağdaki kişi', box: [150, 520, 800, 920] },
     ]);
   }
+  if (system.includes('TASK:brandcheck')) {
+    // "TASK:brand" ile karışmasın diye önce bakılır. Metinde "ucuz" geçiyorsa kural ihlali sayılır.
+    const text = lastUserText(request);
+    const caption = text.split('Caption:\n')[1]?.split('\n\nHashtags:')[0] ?? '';
+    const bad = /ucuz/i.test(caption);
+    return JSON.stringify({
+      score: bad ? 55 : 92,
+      verdict: bad ? 'Ton markaya yakın ama yasaklı bir söz var.' : 'Markanın sesiyle uyumlu, yayına hazır.',
+      issues: bad ? [{ severity: 'high', text: '“ucuz” sözü markanın kullanmadığı ifadeler arasında.', quote: 'ucuz' }] : [],
+      suggestion: bad ? caption.replace(/ucuz/gi, 'uygun fiyatlı') : null,
+    });
+  }
   if (system.includes('TASK:brand')) {
     return JSON.stringify({
       tagline: 'Her yudumda özen', industry: 'Kahve', audience: '25–40 yaş şehirli profesyoneller',
@@ -220,6 +232,7 @@ function taskReply(request: TextRequest): string | null {
       { content: 'Doygun renkler yerine toprak tonları ve mat yüzeyler öne çıkıyor.', category: 'style' },
     ]);
   }
+  if (system.includes('TASK:alttext')) return 'Ahşap bir masada duran köpüklü bir fincan kahve; arkada yumuşak sabah ışığı.';
   if (system.includes('TASK:caption')) return 'Yeniden yazılmış deneme metni. Kısa, net, markanın sesiyle.';
   if (system.includes('TASK:hashtags')) return '#deneme #icerik #sosyalmedya #marka #yenisezon';
   if (system.includes('TASK:enhance')) return `${lastUserText(request).slice(0, 200)} — cinematic lighting, 85mm lens, shallow depth of field.`;

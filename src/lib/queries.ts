@@ -28,6 +28,14 @@ export const keys = {
   usage: (days: number) => ['usage', days] as const,
   campaigns: ['campaigns'] as const,
   voices: ['voices'] as const,
+  integrations: ['integrations'] as const,
+  notifications: ['notifications'] as const,
+  prompts: ['prompts'] as const,
+  hashtagSets: ['hashtag-sets'] as const,
+  comments: (postId: string) => ['comments', postId] as const,
+  revisions: (postId: string) => ['post-revisions', postId] as const,
+  collections: ['collections'] as const,
+  templates: ['post-templates'] as const,
 };
 
 /** `enabled` kapalıyken (oturum yokken) açılış verisi istenmez. */
@@ -99,6 +107,8 @@ export interface AssetFilter {
   trashed?: boolean;
   /** Yalnızca bu üyenin ürettiği ya da yüklediği dosyalar. */
   user?: string;
+  /** Yalnızca bu koleksiyondaki dosyalar. */
+  collection?: string;
 }
 
 interface AssetPage {
@@ -124,7 +134,7 @@ export function useAsset(id: string | undefined) {
   });
 }
 
-export function usePosts(filter: { from?: string; to?: string; brand?: string; status?: string; campaign?: string } = {}) {
+export function usePosts(filter: { from?: string; to?: string; brand?: string; status?: string; campaign?: string; assignee?: string } = {}) {
   return useQuery({ queryKey: keys.posts(filter), queryFn: () => api.get<Post[]>(`/api/posts${qs(filter)}`) });
 }
 

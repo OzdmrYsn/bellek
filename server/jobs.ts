@@ -4,7 +4,7 @@ import path from 'node:path';
 import { clampEdge, ratioOf } from '../shared/platforms.ts';
 import type { Entity, EntityAssetRole, Job, JobInput, JobOp, JobRef, JobType, MontageSpec } from '../shared/types.ts';
 import { paths } from './config.ts';
-import { runAs } from './context.ts';
+import { currentUserId, runAs } from './context.ts';
 import { now, parseJson, type Row } from './db.ts';
 import { emit } from './events.ts';
 import { blendWithMask, fitImage, localUpscale, markupImage, maskFor } from './media/image.ts';
@@ -15,6 +15,8 @@ import { ProviderError, isAbort, sleep, type Media, type RefImage } from './prov
 import { getJob, getJobRow, insertJob, saveJob, unfinishedJobs } from './repo/chat.ts';
 import { attachAssetsToPost } from './repo/content.ts';
 import { getEntities, referenceAssets } from './repo/entities.ts';
+import { triggerIntegrationEvent } from './integrations.ts';
+import { notifyJob } from './notifications.ts';
 import { getSecret } from './secrets.ts';
 import {
   assertBudget, getProvider, getSettings, isReady, listModels, logUsage, pickModel, resolveModel, type Resolved,
@@ -307,7 +309,9 @@ function fail(jobId: string, error: unknown): void {
         ? error.message
         : 'Beklenmeyen bir hata oluştu.';
   if (!(error instanceof ProviderError)) console.error(`[iş ${jobId}]`, error);
-  saveJob(jobId, { status: 'failed', stage: null, progress: null, error: message, finishedAt: now() });
+  const job = saveJob(jobId, { status: 'failed', stage: null, progress: null, error: message, finishedAt: now() });
+  void triggerIntegrationEvent('job.failed', { jobId, job });
+  notifyJob(job);
 }
 
 /** Kuyruk kimin isteğiyle ilerlerse ilerlesin, iş onu başlatan üye adına çalışır: harcama ve çıktılar ona yazılır. */
@@ -389,9 +393,12 @@ async function store(jobId: string, input: JobInput, origin: Origin, media: Medi
 
 function finish(jobId: string, row: Row, assetIds: string[]): void {
   controllers.delete(jobId);
-  saveJob(jobId, { status: 'succeeded', stage: null, progress: 1, error: null, assetIds, finishedAt: now() });
+  const job = saveJob(jobId, { status: 'succeeded', stage: null, progress: 1, error: null, assetIds, finishedAt: now() });
   if (row.post_id && assetIds.length) attachAssetsToPost(String(row.post_id), [assetIds[0]]);
   emit({ type: 'asset.changed' });
+  void triggerIntegrationEvent('job.completed', { jobId, job });
+  notifyJob(job);
+  for (const asset of job.assets) void triggerIntegrationEvent('asset.created', { assetId: asset.id, asset });
 }
 
 const originOf = (resolved: Resolved): Origin => ({ provider: resolved.provider.id, label: resolved.model.label });
@@ -607,12 +614,25 @@ export function cancelJob(jobId: string): Job | undefined {
   return getJob(jobId);
 }
 
+/** Bu bilgisayarda çalışan işler (yerel büyütme, yerel sesli montaj) sağlayıcıya para ödetmez. */
+function costsMoney(row: Row): boolean {
+  if (row.provider !== 'local') return true;
+  const input = parseJson<JobInput>(row.input, {} as JobInput);
+  const voice = input.montage?.voiceover;
+  return !!voice && voice.provider !== 'local';
+}
+
 export function retryJob(jobId: string): Job | undefined {
   const row = getJobRow(jobId);
   if (!row) return undefined;
   if (row.status !== 'failed' && row.status !== 'canceled') return getJob(jobId);
+  // Yeniden deneme yeni bir harcamadır: sınır denetlenir ve iş artık yeniden başlatan üyenin adına çalışır.
+  if (costsMoney(row)) assertBudget();
+  const userId = currentUserId() ?? ((row.user_id as string | null) ?? null);
   // Anahtar kare zaten üretildiyse girdide durur; yeniden üretilmez.
-  saveJob(jobId, { status: 'queued', stage: 'Sırada', progress: null, error: null, externalId: null, externalMeta: null });
+  saveJob(jobId, {
+    status: 'queued', stage: 'Sırada', progress: null, error: null, externalId: null, externalMeta: null, userId,
+  });
   schedule(jobId);
   return getJob(jobId);
 }

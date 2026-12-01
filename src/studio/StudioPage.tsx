@@ -1,4 +1,6 @@
-import { ArrowDown, Check, ChevronDown, CircleDashed, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
+import {
+  ArrowDown, Check, ChevronDown, CircleDashed, FileArchive, FileText, MoreHorizontal, Pin, PinOff, Trash2,
+} from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { ChatMode, Conversation, ConversationDetail, Entity, Message } from '../../shared/types.ts';
@@ -6,6 +8,7 @@ import { api } from '../lib/api.ts';
 import { cx } from '../lib/format.ts';
 import { keys, queryClient, refreshApp, useApp, useConversation } from '../lib/queries.ts';
 import { attempt, toast, useUI } from '../lib/store.ts';
+import { moveToTrash } from '../lib/trash.ts';
 import { can } from '../../shared/permissions.ts';
 import { Avatar, Empty, IconButton, Notice, PageLoader } from '../ui/kit.tsx';
 import { Menu, Popover } from '../ui/Popover.tsx';
@@ -287,13 +290,11 @@ export function StudioPage() {
   const lastAssistant = [...detail.messages].reverse().find((m) => m.role === 'assistant');
 
   const remove = async () => {
-    await attempt(() => api.del(`/api/conversations/${detail.id}`));
-    void refreshApp();
-    navigate('/');
-    toast('Sohbet çöp kutusuna taşındı.', 'info', {
-      label: 'Geri al',
-      run: () => void api.post('/api/trash/restore', { kind: 'conversation', id: detail.id }).then(refreshApp),
+    const moved = await moveToTrash({
+      kind: 'conversation', id: detail.id, message: 'Sohbet çöp kutusuna taşındı.',
+      remove: () => api.del(`/api/conversations/${detail.id}`),
     });
+    if (moved) navigate('/');
   };
 
   return (
@@ -306,7 +307,7 @@ export function StudioPage() {
           brands={brands}
           onChange={(brandId) => void attempt(() => api.patch(`/api/conversations/${detail.id}`, { brandId }))}
         />}
-        {writable && <Menu
+        <Menu
           trigger={(props) => (
             <IconButton label="Sohbet seçenekleri" size="sm" {...props}>
               <MoreHorizontal />
@@ -317,11 +318,15 @@ export function StudioPage() {
               label: detail.pinned ? 'Sabitlemeyi kaldır' : 'Sabitle',
               icon: detail.pinned ? <PinOff /> : <Pin />,
               onSelect: () => void attempt(() => api.patch(`/api/conversations/${detail.id}`, { pinned: !detail.pinned })),
+              hidden: !writable,
             },
             'divider',
-            { label: 'Çöp kutusuna taşı', icon: <Trash2 />, danger: true, onSelect: () => void remove() },
+            { label: 'Dışa aktar · Markdown', icon: <FileText />, onSelect: () => window.location.assign(`/api/conversations/${detail.id}/export.md`) },
+            { label: 'Dışa aktar · görsellerle ZIP', icon: <FileArchive />, onSelect: () => window.location.assign(`/api/conversations/${detail.id}/export.zip`) },
+            'divider',
+            { label: 'Çöp kutusuna taşı', icon: <Trash2 />, danger: true, onSelect: () => void remove(), hidden: !writable },
           ]}
-        />}
+        />
       </header>
 
       <div ref={scroller} onScroll={onScroll} className="relative min-h-0 flex-1 overflow-y-auto">

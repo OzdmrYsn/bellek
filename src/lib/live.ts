@@ -1,7 +1,20 @@
 import { useEffect } from 'react';
-import type { Bootstrap, ConversationDetail, Message, ServerEvent } from '../../shared/types.ts';
+import type { AppNotification, Bootstrap, ConversationDetail, Message, NotificationList, Post, ServerEvent } from '../../shared/types.ts';
 import { keys, queryClient } from './queries.ts';
-import { useUI } from './store.ts';
+import { toast, useUI } from './store.ts';
+
+/** Bir gönderi sunucuda değiştiğinde pencereye yayılan olay. */
+export const POST_CHANGE = 'bellek:gonderi-degisti';
+/** Canlı bağlantı koptuktan sonra yeniden kurulduğunda; açık ekranlar kaçırdıklarını yeniden okur. */
+export const RECONNECTED = 'bellek:yeniden-baglandi';
+
+export interface PostChange {
+  post: Post;
+  /** Değişikliği yapan üye; sistemin kendi güncellemelerinde `null`. */
+  by: string | null;
+  /** Değişikliği gönderen sekme; bu sekmeden geldiyse editör yok sayar. */
+  tab: string | null;
+}
 
 // Sunucudaki tek olay kanalını dinler ve önbelleği yerinde günceller. Üretim
 // sunucuda sürdüğü için sayfa değişse de, bağlantı kopup geri gelse de sonuçlar
@@ -78,6 +91,8 @@ function assetsChanged(): void {
   window.clearTimeout(assetTimer);
   assetTimer = window.setTimeout(() => {
     void queryClient.invalidateQueries({ queryKey: ['assets'] });
+    // Açık ışık kutusundaki tek dosya da (başlık, favori, yazar) tazelensin.
+    void queryClient.invalidateQueries({ queryKey: ['asset'] });
     void queryClient.invalidateQueries({ queryKey: ['entity'] });
   }, 250);
 }
@@ -86,6 +101,24 @@ let appTimer = 0;
 function appChanged(): void {
   window.clearTimeout(appTimer);
   appTimer = window.setTimeout(() => void queryClient.invalidateQueries({ queryKey: keys.bootstrap }), 150);
+}
+
+/** Yeni bildirim: uygulama içinde kısa bir uyarı, sekme arka plandaysa masaüstü bildirimi. */
+function announce(item: AppNotification): void {
+  const go = item.link ? () => window.dispatchEvent(new CustomEvent('bellek:git', { detail: item.link })) : undefined;
+  toast(item.title, item.kind === 'job.failed' ? 'error' : 'info', go ? { label: 'Aç', run: go } : undefined);
+  try {
+    if (document.visibilityState === 'hidden' && 'Notification' in window && Notification.permission === 'granted') {
+      const shown = new Notification(item.title, { body: item.body, tag: item.id });
+      shown.onclick = () => {
+        window.focus();
+        go?.();
+        shown.close();
+      };
+    }
+  } catch {
+    // Bazı tarayıcılar sayfa içinden bildirim kurmayı desteklemez; uygulama içi uyarı yeter.
+  }
 }
 
 function handle(event: ServerEvent): void {
@@ -122,6 +155,10 @@ function handle(event: ServerEvent): void {
     }
     case 'post.updated': {
       queryClient.setQueryData(keys.post(event.post.id), event.post);
+      // Açık gönderi editörü başkasının değişikliğini buradan öğrenir (bkz. PostEditor).
+      window.dispatchEvent(new CustomEvent<PostChange>(POST_CHANGE, { detail: { post: event.post, by: event.by ?? null, tab: event.tab ?? null } }));
+      void queryClient.invalidateQueries({ queryKey: keys.revisions(event.post.id) });
+      void queryClient.invalidateQueries({ queryKey: ['unused'] });
       void queryClient.invalidateQueries({ queryKey: ['posts'] });
       const { conversationId } = event.post;
       if (conversationId) {
@@ -149,6 +186,7 @@ function handle(event: ServerEvent): void {
     case 'entity.changed':
       appChanged();
       void queryClient.invalidateQueries({ queryKey: keys.entity(event.entityId) });
+      void queryClient.invalidateQueries({ queryKey: ['unused'] });
       return;
     case 'memory.changed':
       void queryClient.invalidateQueries({ queryKey: ['memories'] });
@@ -158,6 +196,9 @@ function handle(event: ServerEvent): void {
     case 'asset.changed':
       assetsChanged();
       appChanged();
+      // Aynı görseli kullanan açık gönderiler (alt metin) ve temizlik listesi tazelensin.
+      void queryClient.invalidateQueries({ queryKey: ['post'] });
+      void queryClient.invalidateQueries({ queryKey: ['unused'] });
       return;
     case 'backup.done':
       queryClient.setQueryData<Bootstrap>(keys.bootstrap, (app) =>
@@ -171,8 +212,47 @@ function handle(event: ServerEvent): void {
       void queryClient.invalidateQueries({ queryKey: ['team'] });
       appChanged();
       return;
+    case 'integration.changed':
+      void queryClient.invalidateQueries({ queryKey: keys.integrations });
+      return;
+    case 'notification.new': {
+      const item = event.notification;
+      queryClient.setQueryData<NotificationList>(keys.notifications, (list) =>
+        list ? { items: [item, ...list.items.filter((n) => n.id !== item.id)].slice(0, 60), unread: list.unread + 1 } : list,
+      );
+      if (!queryClient.getQueryData(keys.notifications)) void queryClient.invalidateQueries({ queryKey: keys.notifications });
+      announce(item);
+      return;
+    }
+    case 'comments.changed':
+      void queryClient.invalidateQueries({ queryKey: keys.comments(event.postId) });
+      void queryClient.invalidateQueries({ queryKey: keys.post(event.postId) });
+      void queryClient.invalidateQueries({ queryKey: ['posts'] });
+      return;
+    case 'templates.changed':
+      void queryClient.invalidateQueries({ queryKey: keys.templates });
+      return;
+    case 'collections.changed':
+      void queryClient.invalidateQueries({ queryKey: ['unused'] });
+      void queryClient.invalidateQueries({ queryKey: keys.collections });
+      void queryClient.invalidateQueries({ queryKey: ['assets'] });
+      return;
+    case 'prompts.changed':
+      void queryClient.invalidateQueries({ queryKey: keys.prompts });
+      return;
+    case 'hashtagSets.changed':
+      void queryClient.invalidateQueries({ queryKey: keys.hashtagSets });
+      return;
+    case 'notification.read':
+      void queryClient.invalidateQueries({ queryKey: keys.notifications });
+      return;
     case 'hello':
       return;
+    default: {
+      // Yeni bir olay türü eklenip burada karşılanmazsa derleme hata verir.
+      const unhandled: never = event;
+      void unhandled;
+    }
   }
 }
 
@@ -197,6 +277,7 @@ export function useLive(enabled: boolean): void {
           if (!first) {
             void queryClient.invalidateQueries({ queryKey: ['conversation'] });
             void queryClient.invalidateQueries({ queryKey: keys.bootstrap });
+            window.dispatchEvent(new Event(RECONNECTED));
           }
           first = false;
           return;

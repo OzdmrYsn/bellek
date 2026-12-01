@@ -80,6 +80,9 @@ function conversationIdOf(event: ServerEvent): string | null {
 }
 
 setEventScope((event, userId) => {
+  // Bildirimler yalnızca alıcısına gider.
+  if (event.type === 'notification.new') return event.notification.userId === userId;
+  if (event.type === 'notification.read') return event.userId === userId;
   const conversationId = conversationIdOf(event);
   if (!conversationId) return true;
   const actor = viewer(userId);

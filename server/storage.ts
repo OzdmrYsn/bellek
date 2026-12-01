@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { dHash } from './media/phash.ts';
 import sharp, { type Metadata } from 'sharp';
 import type { Asset, AssetKind, AssetSource } from '../shared/types.ts';
 import { paths } from './config.ts';
@@ -267,16 +268,18 @@ export async function ingest(input: IngestInput): Promise<Asset> {
 
     const id = newId('as');
     const thumb = thumbSource ? await makeThumb(id, thumbSource) : null;
+    const phash = thumbSource ? await dHash(thumbSource) : null;
     const baseName = path.basename(input.filename).replace(/\.[^.]+$/, '') || 'dosya';
     run(
       `INSERT INTO assets (id, kind, source, filename, mime, size, width, height, duration, sha256, path, thumb,
-         title, prompt, model, provider, params, parent_id, job_id, created_at, user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         title, prompt, model, provider, params, parent_id, job_id, created_at, user_id, phash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id, kind, input.source, `${baseName}.${ext}`, mime, size, width, height, duration, sha,
       path.join(sha.slice(0, 2), `${sha}.${ext}`), thumb,
       input.title ?? null, input.prompt ?? null, input.model ?? null, input.provider ?? null,
       input.params ? JSON.stringify(input.params) : null, input.parentId ?? null, input.jobId ?? null, now(),
       input.userId ?? currentUserId(),
+      phash ?? '',
     );
     return getAsset(id)!;
   } finally {
@@ -317,6 +320,15 @@ export function thumbFilePath(row: Row): string | null {
   return row.thumb ? path.join(paths.thumbs, String(row.thumb)) : null;
 }
 
+/** Parmak izi için okunacak kaynak: küçük görsel (hızlı), yoksa görselin kendisi; videoda yalnızca küçük görsel. */
+export async function hashSource(row: Row): Promise<Buffer | null> {
+  const thumb = thumbFilePath(row);
+  if (thumb && fs.existsSync(thumb)) return fsp.readFile(thumb);
+  if (row.kind !== 'image') return null;
+  const file = assetFilePath(row);
+  return fs.existsSync(file) ? fsp.readFile(file) : null;
+}
+
 function toAsset(row: Row, entityIds: string[]): Asset {
   const id = String(row.id);
   // Küçük görsel yoksa (ffmpeg'siz video gibi) arayüz özgün dosyayı kullanır.
@@ -331,6 +343,7 @@ function toAsset(row: Row, entityIds: string[]): Asset {
     height: row.height === null ? null : Number(row.height),
     duration: row.duration === null ? null : Number(row.duration),
     title: (row.title as string | null) ?? null,
+    altText: String(row.alt_text ?? ''),
     prompt: (row.prompt as string | null) ?? null,
     model: (row.model as string | null) ?? null,
     provider: (row.provider as string | null) ?? null,
@@ -421,6 +434,7 @@ export async function purgeAsset(id: string): Promise<void> {
   if (!row) return;
   tx(() => {
     run(`DELETE FROM entity_assets WHERE asset_id = ?`, id);
+    run(`DELETE FROM collection_assets WHERE asset_id = ?`, id);
     run(`UPDATE entities SET avatar_asset_id = NULL WHERE avatar_asset_id = ?`, id);
     run(`DELETE FROM assets WHERE id = ?`, id);
   });

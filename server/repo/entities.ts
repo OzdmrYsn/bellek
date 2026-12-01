@@ -158,6 +158,10 @@ export function updateEntity(id: string, patch: EntityInput): Entity {
       ? freeHandle(name, patch.handle, id)
       : String(row.handle);
   const data = patch.data !== undefined ? { ...parseJson<EntityData>(row.data, {}), ...patch.data } : parseJson<EntityData>(row.data, {});
+  // Marka olmaktan çıkan kaydın etiket setleri genele döner; yoksa hiçbir listede görünmezler.
+  if (row.type === 'brand' && patch.type && patch.type !== 'brand' && TYPES.includes(patch.type)) {
+    if (run(`UPDATE hashtag_sets SET brand_id = NULL WHERE brand_id = ?`, id).changes) emit({ type: 'hashtagSets.changed' });
+  }
   run(
     `UPDATE entities SET type = ?, name = ?, handle = ?, description = ?, profile = ?, data = ?, pinned = ?,
             avatar_asset_id = ?, updated_at = ? WHERE id = ?`,

@@ -5,8 +5,9 @@ import type { Design } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { timeAgo } from '../lib/format.ts';
 import { keys, queryClient, useApp, useDesigns } from '../lib/queries.ts';
-import { attempt, toast } from '../lib/store.ts';
+import { attempt } from '../lib/store.ts';
 import { useCan } from '../lib/auth.ts';
+import { moveToTrash } from '../lib/trash.ts';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Empty, Field, PageHeader, PageLoader } from '../ui/kit.tsx';
 import { Menu } from '../ui/Popover.tsx';
@@ -96,16 +97,17 @@ function NewDesignDialog({ open, onClose }: { open: boolean; onClose: () => void
 export default function DesignsPage() {
   const designs = useDesigns();
   const canDelete = useCan('content.delete');
+  const canEdit = useCan('content.edit');
   const [creating, setCreating] = useState(false);
   const items = designs.data ?? [];
 
   const remove = async (design: Design) => {
-    await attempt(() => api.del(`/api/designs/${design.id}`));
-    void queryClient.invalidateQueries({ queryKey: keys.designs });
-    toast('Tasarım çöp kutusuna taşındı.', 'info', {
-      label: 'Geri al',
-      run: () => void api.post('/api/trash/restore', { kind: 'design', id: design.id }).then(() => queryClient.invalidateQueries({ queryKey: keys.designs })),
+    const refresh = () => void queryClient.invalidateQueries({ queryKey: keys.designs });
+    const moved = await moveToTrash({
+      kind: 'design', id: design.id, message: 'Tasarım çöp kutusuna taşındı.',
+      remove: () => api.del(`/api/designs/${design.id}`), onRestored: refresh,
     });
+    if (moved) refresh();
   };
 
   return (
@@ -114,9 +116,11 @@ export default function DesignsPage() {
         title="Tasarım"
         subtitle="Üretilen görsellerin üzerine gerçek logonuzu, tam renk kodlarınızı ve hatasız metni yerleştirin."
         actions={
-          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-            <Plus /> Yeni tasarım
-          </button>
+          canEdit && (
+            <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+              <Plus /> Yeni tasarım
+            </button>
+          )
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 max-md:px-4">
@@ -128,9 +132,11 @@ export default function DesignsPage() {
             title="Henüz tasarım yok"
             body="Yapay zekâ görselde yazıyı ve logoyu her zaman tutturamaz. Burada görseli zemine alır, başlığı ve logoyu kendiniz, piksel hassasiyetiyle yerleştirirsiniz."
             action={
-              <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-                <Plus /> İlk tasarımı oluştur
-              </button>
+              canEdit && (
+                <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+                  <Plus /> İlk tasarımı oluştur
+                </button>
+              )
             }
           />
         ) : (

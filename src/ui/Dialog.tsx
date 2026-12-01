@@ -26,6 +26,16 @@ interface DialogProps {
 export function Dialog({ open, onClose, title, description, footer, size = 'md', bare, className, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
+  // Kapanınca odak, pencereyi açan öğeye döner. Pencere kapanırken DOM'dan kaldırıldığı için
+  // tarayıcı bunu kendiliğinden yapamaz; klavye kullanan kişi sayfanın başına düşmesin.
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      if (previous && previous.isConnected && !previous.closest('dialog:not([open])')) previous.focus({ preventScroll: true });
+    };
+  }, [open]);
+
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;

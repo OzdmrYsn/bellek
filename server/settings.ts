@@ -309,15 +309,25 @@ export function removeModel(providerId: string, modelId: string): void {
 
 // ───────────────────────── Kullanım günlüğü ─────────────────────────
 
+type UsageListener = (userId: string | null) => void;
+const usageListeners: UsageListener[] = [];
+
+/** Her harcama kaydından sonra çağrılır (bütçe uyarıları buradan beslenir). */
+export function onUsageLogged(listener: UsageListener): void {
+  usageListeners.push(listener);
+}
+
 export function logUsage(entry: {
   provider: string; model: string; kind: string; inputTokens?: number; outputTokens?: number; units?: number;
 }): void {
   // Kimin harcadığı, isteği başlatan üyenin bağlamından okunur.
+  const userId = currentUserId();
   run(
     `INSERT INTO usage_log (ts, provider, model, kind, input_tokens, output_tokens, units, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     now(), entry.provider, entry.model, entry.kind, entry.inputTokens ?? 0, entry.outputTokens ?? 0, entry.units ?? 0,
-    currentUserId(),
+    userId,
   );
+  for (const listener of usageListeners) listener(userId);
 }
 
 /** Geçerli fiyatlar: katalogdaki liste fiyatlarının üzerine kullanıcının girdikleri. */

@@ -579,3 +579,30 @@
     animation: fade 0.01ms both;
   }
 }
+
+/* Marka kılavuzu: ekranda kendi içinde kayar; yazdırırken tüm sayfa akar ve renkler korunur. */
+.brand-guide {
+  height: 100dvh;
+}
+@media print {
+  @page {
+    margin: 14mm;
+  }
+  html,
+  body,
+  #root {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+  .brand-guide {
+    height: auto;
+    overflow: visible;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .brand-guide article {
+    padding: 0;
+  }
+}

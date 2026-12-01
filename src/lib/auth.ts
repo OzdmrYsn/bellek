@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { can, type Permission } from '../../shared/permissions.ts';
-import type { AuthState, Me, Team, TeamMember } from '../../shared/types.ts';
+import type { AuthState, Job, Me, Team, TeamMember } from '../../shared/types.ts';
 import { api } from './api.ts';
 import { queryClient, useApp } from './queries.ts';
 
@@ -18,6 +18,20 @@ export function useMe(): Me {
 /** Oturumdaki kullanıcının yetkisi. Sunucu her isteği ayrıca denetler; bu yalnızca arayüzü sadeleştirir. */
 export function useCan(permission: Permission): boolean {
   return can(useApp().me, permission);
+}
+
+/**
+ * Bir üretimi durdurup yeniden başlatabilir mi: sunucudaki kuralın arayüzdeki karşılığı.
+ * Başlatan ve sahip her zaman; sohbet dışı gönderi görsellerinde içerik hazırlayabilen.
+ */
+export function useCanControlJob(job: Pick<Job, 'userId' | 'conversationId' | 'postId'> | undefined): boolean {
+  const app = useApp();
+  const me = app.me;
+  if (!job || !can(me, 'studio.generate')) return false;
+  if (me.role === 'owner' || job.userId === me.id) return true;
+  // Kendi sohbetindeki iş, başkası (ör. sahip) yeniden denemiş olsa da onundur.
+  if (job.conversationId) return app.conversations.some((c) => c.id === job.conversationId && c.userId === me.id);
+  return !!job.postId && can(me, 'content.edit');
 }
 
 export function useMember(id: string | null | undefined): TeamMember | undefined {

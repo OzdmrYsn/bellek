@@ -32,7 +32,10 @@ export function identify(req: Request, _res: Response, next: NextFunction): void
 export function authenticate(req: Request, res: Response, next: NextFunction): void {
   identify(req, res, () => {
     // Bundan sonraki her şey bu üyenin adına çalışır: harcama ve üretilen dosyalar ona yazılır.
-    if (req.actor) return runAs(req.actor.id, next);
+    if (req.actor) {
+      const tab = String(req.headers['x-bellek-sekme'] ?? '');
+      return runAs(req.actor.id, next, /^[\w-]{4,40}$/.test(tab) ? tab : null);
+    }
     res.status(401).json({ error: 'Oturum açmanız gerekiyor.' });
   });
 }

@@ -61,15 +61,33 @@ interface SegmentedProps<T extends string> {
 
 export function Segmented<T extends string>({ value, onChange, options, size = 'md', className }: SegmentedProps<T>) {
   return (
-    <div role="radiogroup" className={cx('inline-flex rounded-[9px] bg-sunken p-[3px]', className)}>
-      {options.map((option) => {
+    <div
+      role="radiogroup"
+      className={cx('inline-flex rounded-[9px] bg-sunken p-[3px]', className)}
+      onKeyDown={(event) => {
+        // Radyo grubu: Tab bir kez girer, ok tuşları seçeneği değiştirir.
+        const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+        if (!step) return;
+        event.preventDefault();
+        // Sayfanın kendi ok tuşu kısayolları (ışık kutusunda sonraki görsel, tasarımda katman kaydırma) tetiklenmesin.
+        event.stopPropagation();
+        const at = options.findIndex((option) => option.value === value);
+        const nextIndex = (at + step + options.length) % options.length;
+        onChange(options[nextIndex].value);
+        event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[nextIndex]?.focus();
+      }}
+    >
+      {options.map((option, index) => {
         const active = option.value === value;
+        // Seçili değer seçenekler arasında yoksa grup yine de Tab ile erişilebilir kalsın.
+        const tabbable = active || (index === 0 && !options.some((item) => item.value === value));
         return (
           <button
             key={option.value}
             type="button"
             role="radio"
             aria-checked={active}
+            tabIndex={tabbable ? 0 : -1}
             title={option.title}
             onClick={() => onChange(option.value)}
             className={cx(

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { aspectToNumber } from '../../shared/platforms.ts';
 import type { Asset, Job } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
+import { useCan, useCanControlJob } from '../lib/auth.ts';
 import { copyText, cx } from '../lib/format.ts';
 import { useEntities, useJob } from '../lib/queries.ts';
 import { attempt, toast, useUI } from '../lib/store.ts';
@@ -28,6 +29,7 @@ function tileWidth(ratio: number): number {
 
 function VideoResult({ asset, develop }: { asset: Asset; develop: boolean }) {
   const openLightbox = useUI((s) => s.openLightbox);
+  const canFavorite = useCan('library.edit');
   return (
     <figure className={cx('overflow-hidden rounded-xl bg-stage', develop && 'developed')}>
       <video
@@ -40,9 +42,11 @@ function VideoResult({ asset, develop }: { asset: Asset; develop: boolean }) {
         style={{ aspectRatio: asset.width && asset.height ? `${asset.width} / ${asset.height}` : undefined }}
       />
       <figcaption className="flex items-center gap-0.5 bg-surface px-1.5 py-1">
-        <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="Favori" onClick={() => void toggleFavorite(asset)}>
-          <Heart className={cx(asset.favorite && 'fill-accent text-accent')} />
-        </button>
+        {canFavorite && (
+          <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="Favori" onClick={() => void toggleFavorite(asset)}>
+            <Heart className={cx(asset.favorite && 'fill-accent text-accent')} />
+          </button>
+        )}
         <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="İndir" onClick={() => downloadAsset(asset)}>
           <Download />
         </button>
@@ -63,6 +67,7 @@ interface JobCardProps {
 
 export function JobCard({ jobId, compare }: JobCardProps) {
   const job = useJob(jobId);
+  const controllable = useCanControlJob(job);
   const entities = useEntities();
   const openLightbox = useUI((s) => s.openLightbox);
   const [seenRunning, setSeenRunning] = useState(false);
@@ -97,7 +102,7 @@ export function JobCard({ jobId, compare }: JobCardProps) {
         )}
         {job.input.refs.length > 0 && <span className="flex-none">{job.input.refs.length} referans</span>}
         <span className="flex-1" />
-        {running && (
+        {running && controllable && (
           <button type="button" className="flex flex-none items-center gap-1 hover:text-ink" onClick={() => void attempt(() => api.post(`/api/jobs/${job.id}/cancel`))}>
             <X className="h-3.5 w-3.5" /> İptal
           </button>
@@ -149,9 +154,11 @@ export function JobCard({ jobId, compare }: JobCardProps) {
         <Notice
           level={job.status === 'failed' ? 'error' : 'info'}
           action={
-            <button type="button" className="btn btn-outline btn-sm flex-none" onClick={() => void attempt(() => api.post(`/api/jobs/${job.id}/retry`))}>
-              <RotateCw /> Yeniden dene
-            </button>
+            controllable && (
+              <button type="button" className="btn btn-outline btn-sm flex-none" onClick={() => void attempt(() => api.post(`/api/jobs/${job.id}/retry`))}>
+                <RotateCw /> Yeniden dene
+              </button>
+            )
           }
         >
           {job.status === 'failed' ? job.error ?? 'Üretim başarısız oldu.' : 'Üretim durduruldu.'}

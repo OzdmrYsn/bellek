@@ -1,6 +1,6 @@
 import {
   Brush, ChevronLeft, ChevronRight, Clapperboard, Copy, Download, Eraser, Heart, LayoutTemplate, Newspaper, Pencil,
-  RotateCw, Scaling, ScanFace, Trash2, UserPlus, X,
+  LayoutGrid, RotateCw, Scaling, ScanFace, Trash2, UserPlus, X,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -15,6 +15,8 @@ import { Avatar, IconButton, Spinner, UserAvatar } from '../ui/kit.tsx';
 import { downloadAsset, patchAsset, toggleFavorite, trashAssets, useAssetActions } from './actions.ts';
 import { EntityPickerDialog } from './EntityPicker.tsx';
 import { MaskEditor } from './MaskEditor.tsx';
+import { ResizePackDialog } from './ResizePackDialog.tsx';
+import { SimilarStrip } from './Similar.tsx';
 
 const SOURCE_LABEL: Record<Asset['source'], string> = {
   upload: 'Yüklendi', generated: 'Üretildi', crop: 'Kırpım', design: 'Tasarım',
@@ -45,7 +47,7 @@ function Action({ icon, label, onClick, danger, active, disabled, title }: { ico
   );
 }
 
-function TitleField({ asset }: { asset: Asset }) {
+function TitleField({ asset, readOnly }: { asset: Asset; readOnly?: boolean }) {
   const [value, setValue] = useState(asset.title ?? '');
   useEffect(() => setValue(asset.title ?? ''), [asset.id, asset.title]);
   const save = async () => {
@@ -58,9 +60,10 @@ function TitleField({ asset }: { asset: Asset }) {
   };
   return (
     <input
-      className="-mx-2 w-[calc(100%+1rem)] rounded-md bg-transparent px-2 py-1 text-[1.02rem] font-semibold outline-none hover:bg-sunken focus:bg-sunken"
+      className={cx('-mx-2 w-[calc(100%+1rem)] rounded-md bg-transparent px-2 py-1 text-[1.02rem] font-semibold outline-none', !readOnly && 'hover:bg-sunken focus:bg-sunken')}
       placeholder="Adsız görsel"
       aria-label="Görsel adı"
+      readOnly={readOnly}
       value={value}
       onChange={(event) => setValue(event.target.value)}
       onBlur={save}
@@ -72,12 +75,18 @@ function TitleField({ asset }: { asset: Asset }) {
 export function Lightbox() {
   const state = useUI((s) => s.lightbox);
   const canDelete = useCan('library.delete');
+  const canEdit = useCan('library.edit');
+  const canGenerate = useCan('studio.generate');
+  const canLink = useCan('memory.edit');
+  const canContent = useCan('content.edit');
   const setIndex = useUI((s) => s.setLightboxIndex);
   const close = useUI((s) => s.closeLightbox);
   const openLightbox = useUI((s) => s.openLightbox);
   const entities = useEntities();
   const act = useAssetActions();
   const [picking, setPicking] = useState(false);
+  const [packing, setPacking] = useState(false);
+  const canUpload = canEdit || canGenerate || canContent;
   const cropping = useUI((s) => !!s.peopleAsset);
   const [masking, setMasking] = useState(false);
   /** Görsel başına süren araç işi: sonuç gelince pencere ona geçer. */
@@ -93,7 +102,7 @@ export function Lightbox() {
   useEffect(() => {
     if (!state) return;
     const onKey = (event: KeyboardEvent) => {
-      if (picking || cropping || masking) return;
+      if (picking || cropping || masking || packing) return;
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (event.key === 'ArrowRight' && state.index < count - 1) setIndex(state.index + 1);
@@ -101,7 +110,7 @@ export function Lightbox() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [state, count, setIndex, picking, cropping, masking]);
+  }, [state, count, setIndex, picking, cropping, masking, packing]);
 
   const track = (sourceId: string, job: Job) => {
     useUI.getState().putJobs([job]);
@@ -145,7 +154,7 @@ export function Lightbox() {
 
   const remove = async () => {
     if (!asset || !state) return;
-    await trashAssets([asset.id]);
+    if (!(await trashAssets([asset.id]))) return;
     const ids = state.ids.filter((x) => x !== asset.id);
     if (!ids.length) close();
     else openLightbox(ids, Math.min(state.index, ids.length - 1));
@@ -222,7 +231,7 @@ export function Lightbox() {
             <>
               <div className="flex items-start gap-2 px-5 pt-4 pb-1">
                 <div className="min-w-0 flex-1">
-                  <TitleField asset={asset} />
+                  <TitleField asset={asset} readOnly={!canEdit} />
                   <p className="note mt-0.5">
                     {SOURCE_LABEL[asset.source]} · {dateTime(asset.createdAt)}
                   </p>
@@ -239,22 +248,31 @@ export function Lightbox() {
               </div>
 
               <div className="grid grid-cols-2 gap-x-1 gap-y-0.5 px-2.5 py-2">
-                <Action icon={<Heart />} label={asset.favorite ? 'Favoride' : 'Favorile'} active={asset.favorite} onClick={() => void toggleFavorite(asset)} />
+                {canEdit && <Action icon={<Heart />} label={asset.favorite ? 'Favoride' : 'Favorile'} active={asset.favorite} onClick={() => void toggleFavorite(asset)} />}
                 <Action icon={<Download />} label="İndir" onClick={() => downloadAsset(asset)} />
                 {asset.kind === 'image' && (
                   <>
-                    <Action icon={<Pencil />} label="Sohbette düzenle" onClick={() => act.edit(asset)} />
-                    <Action icon={<Brush />} label="Bölge düzenle" disabled={working} title="Yalnızca boyadığınız alanı değiştirir" onClick={() => setMasking(true)} />
-                    <Action icon={<Eraser />} label="Arka planı sil" disabled={working} onClick={() => void runTool('remove-bg')} />
-                    <Action icon={<Scaling />} label="Büyüt (2×)" disabled={working} title="Çözünürlüğü iki katına çıkarır" onClick={() => void runTool('upscale')} />
-                    <Action icon={<Clapperboard />} label="Videoya çevir" onClick={() => act.animate(asset)} />
-                    <Action icon={<ScanFace />} label="Kişileri seç" title="Fotoğraftaki kişileri tıklayarak ya da çizerek seçip atayın" onClick={() => useUI.getState().openPeople(asset)} />
-                    <Action icon={<UserPlus />} label="Referans yap" onClick={() => setPicking(true)} />
-                    <Action icon={<LayoutTemplate />} label="Tasarıma aç" onClick={() => void act.toDesign(asset)} />
+                    {canGenerate && (
+                      <>
+                        <Action icon={<Pencil />} label="Sohbette düzenle" onClick={() => act.edit(asset)} />
+                        <Action icon={<Brush />} label="Bölge düzenle" disabled={working} title="Yalnızca boyadığınız alanı değiştirir" onClick={() => setMasking(true)} />
+                        <Action icon={<Eraser />} label="Arka planı sil" disabled={working} onClick={() => void runTool('remove-bg')} />
+                        <Action icon={<Scaling />} label="Büyüt (2×)" disabled={working} title="Çözünürlüğü iki katına çıkarır" onClick={() => void runTool('upscale')} />
+                        <Action icon={<Clapperboard />} label="Videoya çevir" onClick={() => act.animate(asset)} />
+                      </>
+                    )}
+                    {canLink && (
+                      <>
+                        <Action icon={<ScanFace />} label="Kişileri seç" title="Fotoğraftaki kişileri tıklayarak ya da çizerek seçip atayın" onClick={() => useUI.getState().openPeople(asset)} />
+                        <Action icon={<UserPlus />} label="Referans yap" onClick={() => setPicking(true)} />
+                      </>
+                    )}
+                    {canContent && <Action icon={<LayoutTemplate />} label="Tasarıma aç" onClick={() => void act.toDesign(asset)} />}
+                    {canUpload && <Action icon={<LayoutGrid />} label="Boyut paketi" title="Tüm platform ölçülerinde kopya çıkarır; ücretsiz" onClick={() => setPacking(true)} />}
                   </>
                 )}
-                <Action icon={<Newspaper />} label="Gönderi yap" onClick={() => void act.toPost(asset)} />
-                {asset.prompt && <Action icon={<RotateCw />} label="İstemi kullan" onClick={() => act.reuse(asset)} />}
+                {canContent && <Action icon={<Newspaper />} label="Gönderi yap" onClick={() => void act.toPost(asset)} />}
+                {asset.prompt && canGenerate && <Action icon={<RotateCw />} label="İstemi kullan" onClick={() => act.reuse(asset)} />}
                 {canDelete && <Action icon={<Trash2 />} label="Çöpe taşı" danger onClick={() => void remove()} />}
               </div>
 
@@ -311,6 +329,8 @@ export function Lightbox() {
                   </section>
                 )}
 
+                <SimilarStrip key={asset.id} assetId={asset.id} />
+
                 {linked.length > 0 && (
                   <section>
                     <h3 className="mb-1.5 text-[0.8rem] font-medium text-ink-3">Şunların referansı</h3>
@@ -354,6 +374,7 @@ export function Lightbox() {
         </aside>
       </div>
       {asset && <EntityPickerDialog open={picking} onClose={() => setPicking(false)} assetIds={[asset.id]} />}
+      <ResizePackDialog asset={asset ?? null} open={packing} onClose={() => setPacking(false)} />
       <MaskEditor asset={asset ?? null} open={masking} onClose={() => setMasking(false)} onStarted={(job) => asset && track(asset.id, job)} />
     </Dialog>
   );

@@ -1,15 +1,19 @@
 import {
-  Brain, CalendarDays, ChevronsUpDown, Images, LayoutTemplate, LogOut, Menu as MenuIcon, MoreHorizontal, Moon, Newspaper,
-  Pencil, Pin, PinOff, Plus, Search, Settings, ShieldAlert, ShieldCheck, Sparkles, Sun, SunMoon, Trash2, UserRound, Users,
+  Brain, CalendarDays, ChartColumn, ChevronsUpDown, Images, LayoutTemplate, LogOut, Menu as MenuIcon, MoreHorizontal, Moon, Newspaper,
+  Gift, Pencil, Pin, PinOff, Plus, Search, Settings, ShieldAlert, ShieldCheck, Sparkles, Sun, SunMoon, Trash2, UserRound, Users,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import type { Conversation } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
+import { lastSeenChange, markChangesSeen, useUnseenChanges } from '../lib/changes.ts';
+import { NotificationBell } from './Notifications.tsx';
+import { ShortcutsHost } from './Shortcuts.tsx';
 import { signOut, useCan, useMe } from '../lib/auth.ts';
 import { cx, timeAgo } from '../lib/format.ts';
 import { refreshApp, useApp } from '../lib/queries.ts';
 import { attempt, toast, useUI, type Theme } from '../lib/store.ts';
+import { moveToTrash } from '../lib/trash.ts';
 import { Dialog } from '../ui/Dialog.tsx';
 import { IconButton, Logo, UserAvatar } from '../ui/kit.tsx';
 import { Menu } from '../ui/Popover.tsx';
@@ -20,6 +24,7 @@ const NAV = [
   { to: '/kutuphane', label: 'Kütüphane', icon: Images },
   { to: '/icerik', label: 'İçerik', icon: Newspaper },
   { to: '/takvim', label: 'Takvim', icon: CalendarDays },
+  { to: '/sonuclar', label: 'Sonuçlar', icon: ChartColumn },
   { to: '/tasarim', label: 'Tasarım', icon: LayoutTemplate },
 ];
 
@@ -68,13 +73,11 @@ function ConversationList({ onNavigate }: { onNavigate: () => void }) {
   const [renaming, setRenaming] = useState<Conversation | null>(null);
 
   const remove = async (conversation: Conversation) => {
-    await attempt(() => api.del(`/api/conversations/${conversation.id}`));
-    if (activeId === conversation.id) navigate('/');
-    toast('Sohbet çöp kutusuna taşındı.', 'info', {
-      label: 'Geri al',
-      run: () => void api.post('/api/trash/restore', { kind: 'conversation', id: conversation.id }).then(refreshApp),
+    const moved = await moveToTrash({
+      kind: 'conversation', id: conversation.id, message: 'Sohbet çöp kutusuna taşındı.',
+      remove: () => api.del(`/api/conversations/${conversation.id}`),
     });
-    void refreshApp();
+    if (moved && activeId === conversation.id) navigate('/');
   };
 
   if (!app.conversations.length) {
@@ -201,6 +204,44 @@ function SafetyStatus() {
   );
 }
 
+
+/** Okunmamış bir güncelleme varsa noktalı görünür; uygulama açılınca bir kez de haber verir. */
+function WhatsNewLink({ onNavigate }: { onNavigate: () => void }) {
+  const unseen = useUnseenChanges();
+  const navigate = useNavigate();
+  const app = useApp();
+  useEffect(() => {
+    if (!unseen) return;
+    // Hesabı yeni açılmış biri önceki sürümü hiç görmedi; “güncellendi” demek yanıltır.
+    // Davet edilen üye hesabı açıldıktan günler sonra ilk kez girebilir; ölçü ilk giriştir.
+    const started = app.me.onboardedAt ?? app.me.createdAt;
+    const fresh = !lastSeenChange() && Date.now() - new Date(started).getTime() < 24 * 60 * 60 * 1000;
+    if (fresh) {
+      markChangesSeen();
+      return;
+    }
+    const timer = window.setTimeout(() => toast('Bellek güncellendi. Neler değiştiğine bakın.', 'info', { label: 'Yenilikler', run: () => navigate('/yenilikler') }), 1200);
+    return () => window.clearTimeout(timer);
+    // Bildirim açılışta bir kez gösterilir.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <NavLink
+      to="/yenilikler"
+      onClick={onNavigate}
+      className={({ isActive }) =>
+        cx(
+          'mb-0.5 flex h-9 items-center gap-2.5 rounded-lg px-3 text-[0.93rem] transition-colors',
+          isActive ? 'bg-surface font-semibold shadow-card' : 'text-ink-2 hover:bg-surface/70 hover:text-ink',
+        )
+      }
+    >
+      <Gift className="h-[17px] w-[17px]" /> Yenilikler
+      {unseen && <span className="ml-auto h-2 w-2 rounded-full bg-accent" aria-label="Okunmamış güncelleme var" />}
+    </NavLink>
+  );
+}
+
 export function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -214,6 +255,16 @@ export function Shell() {
   const canManageData = useCan('data.manage');
 
   useEffect(() => setNavOpen(false), [location.pathname, setNavOpen]);
+
+  // Bildirimlerden gelen "Aç" istekleri (canlı olay katmanı yönlendiriciye erişemez).
+  useEffect(() => {
+    const go = (event: Event) => {
+      const path = (event as CustomEvent<string>).detail;
+      if (typeof path === 'string' && path.startsWith('/')) navigate(path);
+    };
+    window.addEventListener('bellek:git', go);
+    return () => window.removeEventListener('bellek:git', go);
+  }, [navigate]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -242,15 +293,17 @@ export function Shell() {
       <aside
         className={cx(
           'flex w-[264px] flex-none flex-col border-r border-line bg-sunken transition-transform duration-300 ease-out',
-          'max-lg:fixed max-lg:inset-y-0 max-lg:left-0',
+          // Katman yalnızca dar ekranda, kenar çubuğu çekmece olarak içeriğin üstüne açılırken gerekir.
+          // Geniş ekranda katman verilirse sola taşan açılır menüler kenar çubuğunun arkasında kalır.
+          'max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:[z-index:var(--z-modal)]',
           navOpen ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full',
         )}
-        style={{ zIndex: 'var(--z-modal)' }}
       >
         <div className="flex h-14 flex-none items-center gap-2.5 pr-2.5 pl-4">
           <Logo />
           <span className="text-[1.08rem] font-semibold tracking-tight">Bellek</span>
           <span className="flex-1" />
+          <NotificationBell />
           <IconButton label="Ara (⌘K)" size="sm" onClick={() => setPaletteOpen(true)}>
             <Search />
           </IconButton>
@@ -290,6 +343,7 @@ export function Shell() {
         </div>
 
         <div className="flex-none border-t border-line p-2.5">
+          <WhatsNewLink onNavigate={() => setNavOpen(false)} />
           <AccountMenu />
           {canManageData && <SafetyStatus />}
           <div className="mt-0.5 flex items-center gap-1">
@@ -318,6 +372,7 @@ export function Shell() {
           </IconButton>
           <span className="text-[0.95rem] font-semibold">{current?.label ?? 'Bellek'}</span>
           <span className="flex-1" />
+          <NotificationBell size="md" />
           <IconButton label="Ara" onClick={() => setPaletteOpen(true)}>
             <Search />
           </IconButton>
@@ -325,6 +380,7 @@ export function Shell() {
         <main className="min-h-0 flex-1">
           <Outlet />
         </main>
+        <ShortcutsHost />
       </div>
     </div>
   );

@@ -21,15 +21,25 @@ import {
 } from './routes/studio.ts';
 import { systemRouter } from './routes/system.ts';
 import { integrationsRouter } from './routes/integrations.ts';
+import { flushPendingWebhooks } from './integrations.ts';
 import { teamsRouter } from './routes/teams.ts';
+import { notificationsRouter } from './routes/notifications.ts';
+import { promptsRouter } from './routes/prompts.ts';
+import { hashtagSetsRouter } from './routes/hashtagSets.ts';
+import { calendarRouter, publicCalendarRouter } from './routes/calendar.ts';
+import { collectionsRouter } from './routes/collections.ts';
+import { templatesRouter } from './routes/templates.ts';
+import { pruneNotifications, startDueScheduler } from './notifications.ts';
 import { accountRouter, avatarRouter, publicAuthRouter } from './routes/auth.ts';
 import { authenticate, need } from './middleware/auth.ts';
 import { countUsers } from './repo/teams.ts';
-import { UploadError, clearTmp } from './storage.ts';
+import { UploadError, clearTmp, hashSource } from './storage.ts';
+import { backfillHashes } from './media/phash.ts';
 
 const opened = openDb();
 closeDanglingMessages();
 pruneSessions();
+pruneNotifications();
 await clearTmp();
 
 const app = express();
@@ -39,10 +49,22 @@ app.disable('x-powered-by');
 
 const loopback = LOOPBACK;
 
+/**
+ * Hesap istemeyen, tahmin edilemez bir belirteçle açılan sayfalar: müşteri onay bağlantısı
+ * ve takvim aboneliği. Bunlar bir tünel (Cloudflare Tunnel, ngrok…) üzerinden, yani başka
+ * bir alan adıyla da açılabilmeli; sayfanın kendisi ve derlenmiş arayüz dosyaları da öyle.
+ * Oturum gerektiren her şey alan adı denetiminde kalır.
+ */
+function tokenPage(req: Request): boolean {
+  if (req.path.startsWith('/api/review/') || req.path.startsWith('/api/calendar/abonelik/')) return true;
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  return req.path.startsWith('/onay/') || req.path.startsWith('/assets/');
+}
+
 app.use((req, res, next) => {
   // Yalnızca bu makineden erişime açıkken yabancı bir alan adı üzerinden gelen
   // istekleri (DNS yeniden bağlama) reddet.
-  if (loopback && !LOCAL_HOSTS.has(hostOnly(req.headers.host))) {
+  if (loopback && !tokenPage(req) && !LOCAL_HOSTS.has(hostOnly(req.headers.host))) {
     return res.status(403).json({ error: 'Bu adres üzerinden erişime izin verilmiyor.' });
   }
   // Başka bir sitenin, tarayıcı üzerinden bu sunucuya yazma isteği göndermesini engelle.
@@ -65,6 +87,8 @@ app.use(express.json({ limit: '25mb' }));
 
 // Onay bağlantıları hesap istemez: belirteç tek bir gönderiye erişim verir, başka hiçbir şeye.
 app.use('/api/review', reviewRouter);
+// Takvim aboneliği de hesapsızdır: takvim uygulamaları çerez taşımaz, belirteç yalnızca bu takvimi açar.
+app.use('/api/calendar/abonelik', publicCalendarRouter);
 
 // Durum, ilk kurulum, giriş ve çıkış oturumsuz çalışır; bundan sonraki her uç oturum ister.
 app.use('/api/auth', publicAuthRouter);
@@ -94,6 +118,12 @@ app.use('/api/integrations', need('settings.manage'), integrationsRouter);
 app.use('/api/auth', accountRouter);
 app.use('/api/avatars', avatarRouter);
 app.use('/api/team', teamsRouter);
+app.use('/api/notifications', notificationsRouter);
+app.use('/api/prompts', promptsRouter);
+app.use('/api/hashtag-sets', hashtagSetsRouter);
+app.use('/api/calendar', calendarRouter);
+app.use('/api/collections', collectionsRouter);
+app.use('/api/post-templates', templatesRouter);
 app.use('/api', systemRouter);
 
 app.use('/api', (_req, res) => {
@@ -112,7 +142,11 @@ if (fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
 }
 
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  if (res.headersSent) return;
+  // Akış (ZIP indirmesi gibi) yarıda hata verdiyse yanıt kapatılır; yoksa indirme asılı kalır.
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
   const message = error instanceof Error ? error.message : 'Beklenmeyen bir hata oluştu.';
   if (error instanceof NotFound) return res.status(404).json({ error: message });
   if (error instanceof Unauthorized) return res.status(401).json({ error: message });
@@ -149,7 +183,12 @@ const server = app.listen(PORT, HOST, () => {
   }
   console.log('');
   startBackupScheduler();
+  startDueScheduler();
   resumeJobs();
+  // Eski dosyaların parmak izleri arka planda çıkarılır; benzer görsel araması bunları kullanır.
+  void backfillHashes(hashSource)
+    .then((count) => count && console.log(`  ${count} görselin benzerlik izi çıkarıldı.`))
+    .catch((error) => console.error('[benzerlik izi]', error));
 });
 
 server.on('error', (error: NodeJS.ErrnoException) => {
@@ -165,16 +204,24 @@ let closing = false;
 function shutdown(): void {
   if (closing) return;
   closing = true;
-  server.close(() => {
-    closeDb();
-    process.exit(0);
+  // Birleştirilmek üzere bekleyen webhook'lar kaybolmasın; en fazla birkaç saniye beklenir.
+  void Promise.race([flushPendingWebhooks(), new Promise((resolve) => setTimeout(resolve, 3000))]).finally(() => {
+    server.close(() => {
+      closeDb();
+      process.exit(0);
+    });
+    // Açık SSE bağlantıları kapanışı bekletmesin.
+    server.closeAllConnections?.();
+    setTimeout(() => {
+      closeDb();
+      process.exit(0);
+    }, 1500).unref();
   });
-  // Açık SSE bağlantıları kapanışı bekletmesin.
-  server.closeAllConnections?.();
-  setTimeout(() => {
-    closeDb();
-    process.exit(0);
-  }, 1500).unref();
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// Arka plandaki bir işin (webhook, parmak izi, bildirim) yakalanmamış hatası sunucuyu düşürmesin;
+// özellikle bir yedekten dönüşün ortasında süreç ölürse veritabanı yarım kalabilir.
+process.on('unhandledRejection', (error) => {
+  console.error('[sunucu] yakalanmamış hata:', error);
+});

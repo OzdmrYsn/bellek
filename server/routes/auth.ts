@@ -6,11 +6,12 @@ import { ALL_PERMISSIONS } from '../../shared/permissions.ts';
 import type { AuthState, InviteInfo, LoginInput, SetupInput } from '../../shared/types.ts';
 import {
   Forbidden, assertLoginAllowed, burnPassword, clearLoginFailures, clearSessionCookie, clientIp, createSession,
-  deleteSession, deleteSessionsOf, listSessions, passwordProblem, recordLoginFailure, setSessionCookie, verifyPassword,
+  deleteSession, deleteSessionsOf, describeDevice, listSessions, passwordProblem, recordLoginFailure, setSessionCookie, verifyPassword,
 } from '../auth.ts';
 import { LOCAL_HOSTS, PASSWORD, hostOnly } from '../config.ts';
 import { emit } from '../events.ts';
 import { actorOf, identify } from '../middleware/auth.ts';
+import { noteLoginDevice, notifyJoined } from '../notifications.ts';
 import { Invalid, NotFound } from '../repo/entities.ts';
 import {
   adoptOrphanConversations, countUsers, createUser, findInvite, findLogin, getActor, getAvatar, logActivity, normalizeEmail,
@@ -35,6 +36,8 @@ function authState(req: Request, actor: Actor | undefined): AuthState {
 }
 
 function signIn(req: Request, res: Response, actor: Actor): void {
+  // Cihaz, yeni oturum açılmadan önce bilinenlerle karşılaştırılır.
+  noteLoginDevice(actor.id, describeDevice(String(req.headers['user-agent'] ?? '')), clientIp(req));
   setSessionCookie(req, res, createSession(actor.id, req));
 }
 
@@ -159,7 +162,10 @@ accountRouter.post('/me/complete', async (req, res) => {
     deleteSessionsOf(actor.id, req.sessionId);
     logActivity(next, 'password', 'Kendi şifresini belirledi.');
   }
-  if (!actor.onboarded) logActivity(next, 'join', 'Takıma katıldı.');
+  if (!actor.onboarded) {
+    logActivity(next, 'join', 'Takıma katıldı.');
+    notifyJoined(next);
+  }
   emit({ type: 'team.changed' });
   res.json(toMe(next));
 });

@@ -5,20 +5,26 @@ import multer from 'multer';
 import path from 'node:path';
 import sharp from 'sharp';
 import { can } from '../../shared/permissions.ts';
-import type { Asset, AssetSource, DetectedPerson, EntityAssetRole, PeopleDetection } from '../../shared/types.ts';
+import type {
+  Asset, AssetSource, DetectedPerson, DuplicateReport, EntityAssetRole, PeopleDetection, SimilarAsset,
+} from '../../shared/types.ts';
 import { detectPeople } from '../ai/tasks.ts';
 import { paths } from '../config.ts';
-import { all, now, run, type Row } from '../db.ts';
+import { all, get, now, parseJson, run, tx, type Row } from '../db.ts';
 import { emit } from '../events.ts';
 import { createToolJob } from '../jobs.ts';
 import { detectPeopleLocal } from '../media/people.ts';
 import { Invalid, NotFound, linkAssets, unlinkAsset } from '../repo/entities.ts';
 import {
-  UploadError, assetFilePath, getAsset, getAssetRow, hydrateAssets, ingest, thumbFilePath,
+  UploadError, assetFilePath, getAsset, getAssetRow, getAssets, hydrateAssets, ingest, readAsset, thumbFilePath,
 } from '../storage.ts';
+import { distance, informative, parseHash, type ParsedHash } from '../media/phash.ts';
+import { resizeTo, type ResizeMode } from '../media/image.ts';
+import { clampEdge } from '../../shared/platforms.ts';
 import { triggerIntegrationEvent } from '../integrations.ts';
 import { actorOf, assertAny, assertCan, need, needAny } from '../middleware/auth.ts';
 import { logActivity } from '../repo/teams.ts';
+import { assetReferences, findUnused, stillUnused } from '../media/unused.ts';
 
 export const upload = multer({
   storage: multer.diskStorage({
@@ -27,6 +33,11 @@ export const upload = multer({
   }),
   limits: { fileSize: 2 * 1024 * 1024 * 1024, files: 300 },
 });
+
+/** Alt metin: tek satıra yakın, en fazla 1000 karakter (X'in sınırı; diğer platformlar daha kısa ister). */
+export function cleanAltText(value: unknown): string {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+}
 
 export function query(req: Request, name: string): string {
   const value = req.query[name];
@@ -124,6 +135,11 @@ libraryRouter.get('/', (req, res) => {
     where.push('user_id = ?');
     params.push(member);
   }
+  const collection = query(req, 'collection');
+  if (collection) {
+    where.push('id IN (SELECT asset_id FROM collection_assets WHERE collection_id = ?)');
+    params.push(collection);
+  }
   const entity = query(req, 'entity');
   if (entity) {
     where.push(`(id IN (SELECT asset_id FROM entity_assets WHERE entity_id = ?)
@@ -188,6 +204,97 @@ libraryRouter.post('/', needAny('library.edit', 'studio.generate', 'content.edit
   res.status(assets.length ? 201 : 400).json({ assets: assets.map((a) => getAsset(a.id)!), errors });
 });
 
+// ───────────────────────── Benzer ve yinelenen görseller ─────────────────────────
+
+const SIMILAR_MAX = 14;
+const DUPLICATE_MAX = 5;
+const DUPLICATE_SCAN = 8000;
+
+function hashed(limit = DUPLICATE_SCAN): { id: string; kind: string; hash: ParsedHash }[] {
+  return all<{ id: string; kind: string; phash: string }>(
+    `SELECT id, kind, phash FROM assets WHERE deleted_at IS NULL AND phash IS NOT NULL AND phash <> '' ORDER BY created_at DESC LIMIT ?`, limit,
+  )
+    .map((row) => ({ id: row.id, kind: row.kind, hash: parseHash(row.phash) }))
+    .filter((row) => informative(row.hash));
+}
+
+/** Gönderide, tasarımda ya da hafızada kullanılan dosyalar: yinelenen olsalar bile silinmek üzere önerilmez. */
+/** Kopyalar arasında silinmek üzere önerilmeyecekler: temizlik taramasıyla aynı ölçü (sohbette görünenler dahil). */
+function assetsInUse(ids: string[]): Set<string> {
+  const { used, chat } = assetReferences();
+  return new Set(ids.filter((id) => used.has(id) || chat.has(id)));
+}
+
+/** Hiçbir yerde kullanılmayan eski dosyalar. Yalnızca dosya silebilenler görür; silme yine çöp kutusuna gider. */
+libraryRouter.get('/unused', need('library.delete'), (req, res) => {
+  const days = Math.min(3650, Math.max(0, Math.round(Number(query(req, 'gun') || 30))));
+  res.json(findUnused(Number.isFinite(days) ? days : 30, query(req, 'sohbet') === '1'));
+});
+
+/** Temizlik penceresinden çöpe taşıma: her dosya o anda yeniden denetlenir, kullanılmaya başlananlar atlanır. */
+libraryRouter.post('/unused/trash', need('library.delete'), (req, res) => {
+  const body = (req.body ?? {}) as { ids?: unknown; sohbet?: unknown };
+  const ids = Array.isArray(body.ids) ? body.ids.filter((id): id is string => typeof id === 'string').slice(0, 1000) : [];
+  const removed = tx(() => {
+    const removable = stillUnused(ids, body.sohbet === true);
+    if (removable.length) {
+      const marks = removable.map(() => '?').join(',');
+      run(`UPDATE assets SET deleted_at = ? WHERE id IN (${marks}) AND deleted_at IS NULL`, now(), ...removable);
+    }
+    return removable;
+  });
+  if (removed.length) {
+    logActivity(actorOf(req), 'asset.delete', `Kullanılmayan ${removed.length} dosyayı çöp kutusuna taşıdı.`);
+    emit({ type: 'asset.changed' });
+  }
+  res.json({ ids: removed, skipped: ids.length - removed.length });
+});
+
+/** Kütüphanedeki neredeyse aynı dosyalar: yeniden boyutlanmış, yeniden kaydedilmiş ya da iki kez yüklenmiş kopyalar. */
+libraryRouter.get('/duplicates', (_req, res) => {
+  // En eskiden yeniye: her dosya, türü aynı ve ilk (en eski) üyesine yeterince yakın olan
+  // ilk gruba girer. Zincirleme benzerlik (A~B, B~C ama A≁C) aynı gruba düşmez; bir görselden
+  // üretilmiş video da görselin grubuna karışmaz.
+  const items = hashed().reverse();
+  const groups: { kind: string; leader: ParsedHash; ids: string[] }[] = [];
+  for (const item of items) {
+    const group = groups.find((candidate) => candidate.kind === item.kind && distance(candidate.leader, item.hash) <= DUPLICATE_MAX);
+    if (group) group.ids.push(item.id);
+    else groups.push({ kind: item.kind, leader: item.hash, ids: [item.id] });
+  }
+  const multi = groups.filter((group) => group.ids.length > 1).map((group) => group.ids);
+  const assets = new Map(getAssets(multi.flat()).map((asset) => [asset.id, asset]));
+  const report: DuplicateReport = {
+    inUse: [...assetsInUse(multi.flat())],
+    groups: multi
+      .map((ids) => ids.map((id) => assets.get(id)!).filter(Boolean).sort((a, b) => a.createdAt.localeCompare(b.createdAt)))
+      .sort((a, b) => b.length - a.length || b[0].createdAt.localeCompare(a[0].createdAt))
+      .slice(0, 200),
+    scanned: items.length,
+    pending: Number(get<{ n: number }>(`SELECT COUNT(*) AS n FROM assets WHERE deleted_at IS NULL AND phash IS NULL`)?.n ?? 0),
+  };
+  res.json(report);
+});
+
+/** Bu görsele en çok benzeyenler, en yakından uzağa. */
+libraryRouter.get('/:id/similar', (req, res) => {
+  const row = get<{ phash: string | null }>(`SELECT phash FROM assets WHERE id = ? AND deleted_at IS NULL`, req.params.id);
+  if (!row) throw new NotFound('Görsel bulunamadı.');
+  if (!row.phash) return res.json([]);
+  const target = parseHash(row.phash);
+  if (!informative(target)) return res.json([]);
+  const limit = Math.min(30, Math.max(1, Number(query(req, 'limit')) || 12));
+  const near = hashed(20000)
+    .filter((item) => item.id !== req.params.id)
+    .map((item) => ({ id: item.id, distance: distance(target, item.hash) }))
+    .filter((item) => item.distance <= SIMILAR_MAX)
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, limit);
+  const assets = new Map(getAssets(near.map((item) => item.id)).map((asset) => [asset.id, asset]));
+  const result: SimilarAsset[] = near.flatMap((item) => (assets.has(item.id) ? [{ ...assets.get(item.id)!, distance: item.distance }] : []));
+  res.json(result);
+});
+
 libraryRouter.get('/:id', (req, res) => {
   const asset = getAsset(req.params.id);
   if (!asset) throw new NotFound('Görsel bulunamadı.');
@@ -197,12 +304,13 @@ libraryRouter.get('/:id', (req, res) => {
 libraryRouter.patch('/:id', need('library.edit'), (req, res) => {
   const row = getAssetRow(req.params.id);
   if (!row) throw new NotFound('Görsel bulunamadı.');
-  const body = req.body as { title?: string | null; favorite?: boolean; tags?: string[] };
+  const body = req.body as { title?: string | null; favorite?: boolean; tags?: string[]; altText?: unknown };
   run(
-    `UPDATE assets SET title = ?, favorite = ?, tags = ? WHERE id = ?`,
+    `UPDATE assets SET title = ?, favorite = ?, tags = ?, alt_text = ? WHERE id = ?`,
     body.title !== undefined ? body.title?.trim() || null : row.title,
     body.favorite !== undefined ? body.favorite : row.favorite,
     body.tags !== undefined ? JSON.stringify(body.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 30)) : row.tags,
+    body.altText !== undefined ? cleanAltText(body.altText) : row.alt_text,
     req.params.id,
   );
   emit({ type: 'asset.changed' });
@@ -274,6 +382,51 @@ libraryRouter.post('/:id/tools', need('studio.generate'), async (req, res) => {
       modelRef: body.modelRef,
     }),
   );
+});
+
+const RESIZE_MODES: ResizeMode[] = ['crop', 'blur', 'fill'];
+const RESIZE_LIMIT = 16;
+
+/**
+ * Boyut paketi: tek görselden istenen her ölçüde bir kopya. Yapay zekâ kullanılmaz,
+ * ücret yoktur; her kopya özgünün "türevi" olarak kütüphaneye eklenir.
+ */
+libraryRouter.post('/:id/resize', needAny('library.edit', 'studio.generate', 'content.edit'), async (req, res) => {
+  const body = (req.body ?? {}) as { sizes?: { width?: unknown; height?: unknown; label?: unknown }[]; mode?: unknown; background?: unknown };
+  const row = getAssetRow(req.params.id);
+  if (!row || row.deleted_at) throw new NotFound('Görsel bulunamadı.');
+  if (row.kind !== 'image') throw new Invalid('Boyut paketi yalnızca görsellerde yapılır.');
+  const mode = RESIZE_MODES.find((item) => item === body.mode) ?? 'crop';
+  const background = typeof body.background === 'string' && /^(#[0-9a-f]{6}|transparent)$/i.test(body.background) ? body.background : '#ffffff';
+  const seen = new Set<string>();
+  const sizes = (Array.isArray(body.sizes) ? body.sizes : [])
+    .map((size) => ({ width: clampEdge(size?.width), height: clampEdge(size?.height), label: String(size?.label ?? '').trim().slice(0, 60) }))
+    .filter((size) => size.width && size.height && !seen.has(`${size.width}x${size.height}`) && seen.add(`${size.width}x${size.height}`));
+  if (!sizes.length) throw new Invalid('En az bir ölçü seçin.');
+  if (sizes.length > RESIZE_LIMIT) throw new Invalid(`Tek seferde en fazla ${RESIZE_LIMIT} ölçü üretilebilir.`);
+
+  const original = await readAsset(String(row.id));
+  const baseTitle = String(row.title || row.filename || 'Görsel').replace(/\.[a-z0-9]{2,5}$/i, '').slice(0, 80);
+  const assets: Asset[] = [];
+  for (const size of sizes) {
+    const media = await resizeTo({ data: original.data, mime: original.mime }, size.width, size.height, mode, background);
+    const label = size.label || `${size.width}×${size.height}`;
+    assets.push(
+      await ingest({
+        data: media.data,
+        filename: `${baseTitle.replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${size.width}x${size.height}.${media.mime.includes('png') ? 'png' : 'jpg'}`,
+        source: 'crop',
+        title: `${baseTitle} · ${label}`,
+        prompt: (row.prompt as string | null) ?? null,
+        params: { resize: { width: size.width, height: size.height, mode, label } },
+        parentId: String(row.id),
+        userId: actorOf(req).id,
+      }),
+    );
+  }
+  emit({ type: 'asset.changed' });
+  for (const asset of assets) void triggerIntegrationEvent('asset.created', { assetId: asset.id, asset });
+  res.status(201).json({ assets: assets.map((asset) => getAsset(asset.id)!) });
 });
 
 // Aynı görsel için algılama yinelenmesin: pencere her açıldığında ve her tıklamada sorulur.

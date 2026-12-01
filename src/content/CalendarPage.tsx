@@ -1,14 +1,20 @@
-import { ChevronLeft, ChevronRight, Plus, Sparkles } from 'lucide-react';
+import { CalendarArrowDown, CalendarPlus, ChevronLeft, ChevronRight, Download, Plus, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Post } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
+import { useCan } from '../lib/auth.ts';
 import { MONTHS_LONG, WEEKDAYS_SHORT, cx, dayKey } from '../lib/format.ts';
 import { keys, queryClient, usePosts } from '../lib/queries.ts';
 import { attempt } from '../lib/store.ts';
 import { PageHeader, PageLoader, PlatformBadge } from '../ui/kit.tsx';
+import { Menu } from '../ui/Popover.tsx';
+import { CalendarFeedDialog } from './CalendarFeedDialog.tsx';
 import { PlanDialog } from './PlanDialog.tsx';
 import { createBlankPost } from './PostsPage.tsx';
+
+/** Boş günlerin işaretlendiği ufuk: bugünden itibaren kaç gün. */
+const GAP_DAYS = 14;
 
 function monthGrid(year: number, month: number): Date[] {
   const first = new Date(year, month, 1);
@@ -19,16 +25,16 @@ function monthGrid(year: number, month: number): Date[] {
   return Array.from({ length: weeks * 7 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
 }
 
-function PostChip({ post, onDragStart }: { post: Post; onDragStart: (id: string) => void }) {
+function PostChip({ post, onDragStart }: { post: Post; onDragStart: ((id: string) => void) | null }) {
   const time = post.scheduledAt ? new Date(post.scheduledAt) : null;
   return (
     <Link
       to={`/icerik/${post.id}`}
-      draggable
+      draggable={!!onDragStart}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('text/x-bellek-post', post.id);
-        onDragStart(post.id);
+        onDragStart?.(post.id);
       }}
       title={post.title || post.caption}
       className={cx(
@@ -49,6 +55,10 @@ function PostChip({ post, onDragStart }: { post: Post; onDragStart: (id: string)
 
 export default function CalendarPage() {
   const navigate = useNavigate();
+  const canEdit = useCan('content.edit');
+  const canGenerate = useCan('studio.generate');
+  const canAi = canEdit && canGenerate;
+  const [feedOpen, setFeedOpen] = useState(false);
   const today = new Date();
   const [cursor, setCursor] = useState({ year: today.getFullYear(), month: today.getMonth() });
   const [dragId, setDragId] = useState<string | null>(null);
@@ -99,6 +109,15 @@ export default function CalendarPage() {
   };
 
   const todayKey = dayKey(today);
+  // Önümüzdeki iki hafta: planlı gönderisi olmayan günler görünür biçimde işaretlenir.
+  const horizon = useMemo(() => {
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    return Array.from({ length: GAP_DAYS }, (_, i) => dayKey(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)));
+    // Bugün değişmedikçe aynı kalır.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todayKey]);
+  const gaps = useMemo(() => new Set(horizon.filter((key) => !byDay.get(key)?.length)), [horizon, byDay]);
+  const anyScheduled = byDay.size > 0;
   const monthStart = dayKey(new Date(cursor.year, cursor.month, 1));
   const monthEnd = dayKey(new Date(cursor.year, cursor.month + 1, 0));
 
@@ -109,29 +128,54 @@ export default function CalendarPage() {
         subtitle="Gönderileri sürükleyerek günlere yerleştirin. Bellek yayınlamaz; neyin ne zaman çıkacağını sizin için tutar."
         actions={
           <>
-            <button type="button" className="btn btn-outline" onClick={() => setPlanning(true)}>
-              <Sparkles /> Yapay zekâyla planla
-            </button>
-            <button type="button" className="btn btn-primary" onClick={() => void createBlankPost(navigate)}>
-              <Plus /> Yeni gönderi
-            </button>
+            <Menu
+              trigger={(props) => (
+                <button type="button" className="btn btn-outline" {...props}>
+                  <CalendarArrowDown /> Takvime aktar
+                </button>
+              )}
+              items={[
+                { label: '.ics dosyası indir', icon: <Download />, onSelect: () => window.location.assign('/api/calendar/export.ics') },
+                { label: 'Takvim aboneliği…', icon: <CalendarPlus />, onSelect: () => setFeedOpen(true), hidden: !canEdit },
+              ]}
+            />
+          {canEdit && (
+            <>
+              {canAi && (
+                <button type="button" className="btn btn-outline" onClick={() => setPlanning(true)}>
+                  <Sparkles /> Yapay zekâyla planla
+                </button>
+              )}
+              <button type="button" className="btn btn-primary" onClick={() => void createBlankPost(navigate)}>
+                <Plus /> Yeni gönderi
+              </button>
+            </>
+          )}
           </>
         }
       >
-        <div className="flex items-center gap-1.5 pb-3.5">
+        <div className="flex flex-wrap items-center gap-1.5 pb-3.5">
           <button type="button" className="btn btn-outline btn-icon btn-sm" aria-label="Önceki ay" onClick={() => move(-1)}>
             <ChevronLeft />
           </button>
           <button type="button" className="btn btn-outline btn-icon btn-sm" aria-label="Sonraki ay" onClick={() => move(1)}>
             <ChevronRight />
           </button>
-          <h2 className="ml-2 text-[1.05rem] font-semibold">
+          <h2 className="ml-2 text-[1.05rem] font-semibold whitespace-nowrap">
             {MONTHS_LONG[cursor.month]} {cursor.year}
           </h2>
           {(cursor.year !== today.getFullYear() || cursor.month !== today.getMonth()) && (
             <button type="button" className="btn btn-ghost btn-sm ml-1" onClick={() => setCursor({ year: today.getFullYear(), month: today.getMonth() })}>
               Bugün
             </button>
+          )}
+          {anyScheduled && (
+            <span
+              className={cx('ml-auto rounded-full px-2.5 py-0.5 text-[0.8rem] whitespace-nowrap', gaps.size ? 'bg-warn-soft text-warn' : 'bg-ok-soft text-ok')}
+              title="Bugünden itibaren 14 gün içinde planlı gönderisi olmayan günler takvimde işaretlidir."
+            >
+              {gaps.size ? `Önümüzdeki 14 günde ${gaps.size} gün boş` : 'Önümüzdeki 14 günün hepsinde gönderi var'}
+            </span>
           )}
         </div>
       </PageHeader>
@@ -179,19 +223,31 @@ export default function CalendarPage() {
                       >
                         {date.getDate()}
                       </span>
-                      <button
+                      {canEdit && <button
                         type="button"
                         aria-label={`${date.getDate()} ${MONTHS_LONG[date.getMonth()]} için gönderi ekle`}
                         className="grid h-5 w-5 place-items-center rounded text-ink-3 opacity-0 hover:bg-sunken hover:text-ink group-hover/day:opacity-100 focus-visible:opacity-100"
                         onClick={() => void createBlankPost(navigate, { scheduledAt: key })}
                       >
                         <Plus className="h-3.5 w-3.5" />
-                      </button>
+                      </button>}
                     </div>
                     {list.slice(0, 4).map((post) => (
-                      <PostChip key={post.id} post={post} onDragStart={setDragId} />
+                      <PostChip key={post.id} post={post} onDragStart={canEdit ? setDragId : null} />
                     ))}
                     {list.length > 4 && <span className="px-1 text-[0.72rem] text-ink-3">+{list.length - 4} gönderi daha</span>}
+                    {anyScheduled && gaps.has(key) && (canEdit ? (
+                      <button
+                        type="button"
+                        className="mt-auto flex items-center gap-1 rounded-md border border-dashed border-line-strong px-1.5 py-1 text-left text-[0.72rem] text-ink-3 hover:border-accent hover:text-ink"
+                        aria-label={`${date.getDate()} ${MONTHS_LONG[date.getMonth()]} boş; bu güne gönderi ekle`}
+                        onClick={() => void createBlankPost(navigate, { scheduledAt: key })}
+                      >
+                        <Plus className="h-3 w-3" /> Boş gün
+                      </button>
+                    ) : (
+                      <span className="mt-auto px-1 text-[0.72rem] text-ink-3">Boş gün</span>
+                    ))}
                   </div>
                 );
               })}
@@ -216,11 +272,11 @@ export default function CalendarPage() {
           >
             <div className="px-4 pt-3.5 pb-2">
               <h3 className="text-[0.9rem] font-semibold">Tarihsiz taslaklar</h3>
-              <p className="hint mt-0.5">Bir güne sürükleyerek planlayın.</p>
+              {canEdit && <p className="hint mt-0.5">Bir güne sürükleyerek planlayın.</p>}
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 pb-4">
               {unscheduled.length ? (
-                unscheduled.map((post) => <PostChip key={post.id} post={post} onDragStart={setDragId} />)
+                unscheduled.map((post) => <PostChip key={post.id} post={post} onDragStart={canEdit ? setDragId : null} />)
               ) : (
                 <p className="px-1 text-[0.82rem] text-ink-3">Tarihsiz taslak yok.</p>
               )}
@@ -228,6 +284,7 @@ export default function CalendarPage() {
           </aside>
         </div>
       )}
+      <CalendarFeedDialog open={feedOpen} onClose={() => setFeedOpen(false)} />
       <PlanDialog open={planning} onClose={() => setPlanning(false)} from={monthStart > todayKey ? monthStart : todayKey <= monthEnd ? todayKey : undefined} to={monthStart > todayKey || todayKey <= monthEnd ? monthEnd : undefined} />
     </div>
   );

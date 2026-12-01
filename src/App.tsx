@@ -2,8 +2,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Suspense, lazy, useEffect } from 'react';
 import { Navigate, Route, Routes, matchPath, useLocation, useNavigate } from 'react-router';
 import { InviteScreen, LoginScreen, SetupScreen, Splash, WelcomeScreen } from './auth/AuthScreens.tsx';
-import { PostEditorPage } from './content/PostEditor.tsx';
+import { PostEditorRoute } from './content/PostEditor.tsx';
 import { PostsPage } from './content/PostsPage.tsx';
+import { CampaignReviewPage } from './content/CampaignReviewPage.tsx';
 import { ReviewPage } from './content/ReviewPage.tsx';
 import { authKey, useAuth } from './lib/auth.ts';
 import { useLive } from './lib/live.ts';
@@ -25,11 +26,17 @@ const CalendarPage = lazy(() => import('./content/CalendarPage.tsx'));
 const DesignsPage = lazy(() => import('./design/DesignsPage.tsx'));
 const DesignEditorPage = lazy(() => import('./design/DesignEditor.tsx'));
 const SettingsPage = lazy(() => import('./settings/SettingsPage.tsx'));
+const WhatsNewPage = lazy(() => import('./shell/WhatsNew.tsx'));
+const BrandGuidePage = lazy(() => import('./memory/BrandGuide.tsx'));
+const ResultsPage = lazy(() => import('./content/ResultsPage.tsx'));
 
 /** Onay bağlantıları oturum ve uygulama verisi gerektirmez; kabuğun dışında açılır. */
 export function App() {
   const location = useLocation();
   const navigate = useNavigate();
+  // Kampanya onayı: tek bağlantı, kampanyanın bütün gönderileri.
+  const campaignToken = matchPath('/onay/kampanya/:token', location.pathname)?.params.token;
+  if (campaignToken) return <CampaignReviewPage token={campaignToken} />;
   const token = matchPath('/onay/:token', location.pathname)?.params.token;
   if (token) return <ReviewPage token={token} />;
   // Davet bağlantısı: giriş yapılınca ana sayfaya dönülür, ilk giriş adımı oradan sürer.
@@ -106,6 +113,8 @@ function Studio() {
   return (
     <>
       <Routes>
+        {/* Kılavuz yazdırılmak için kabuğun dışında, tam sayfa açılır. */}
+        <Route path="hafiza/:id/kilavuz" element={<Suspense fallback={<PageLoader />}><BrandGuidePage /></Suspense>} />
         <Route element={<Shell />}>
           <Route index element={<StudioPage />} />
           <Route path="c/:id" element={<StudioPage />} />
@@ -113,11 +122,13 @@ function Studio() {
           <Route path="hafiza/:id" element={<EntityPage />} />
           <Route path="kutuphane" element={<LibraryPage />} />
           <Route path="icerik" element={<PostsPage />} />
-          <Route path="icerik/:id" element={<PostEditorPage />} />
+          <Route path="icerik/:id" element={<PostEditorRoute />} />
+          <Route path="sonuclar" element={<Suspense fallback={<PageLoader />}><ResultsPage /></Suspense>} />
           <Route path="takvim" element={<Suspense fallback={<PageLoader />}><CalendarPage /></Suspense>} />
           <Route path="tasarim" element={<Suspense fallback={<PageLoader />}><DesignsPage /></Suspense>} />
           <Route path="tasarim/:id" element={<Suspense fallback={<PageLoader />}><DesignEditorPage /></Suspense>} />
           <Route path="ayarlar/:section?" element={<Suspense fallback={<PageLoader />}><SettingsPage /></Suspense>} />
+          <Route path="yenilikler" element={<Suspense fallback={<PageLoader />}><WhatsNewPage /></Suspense>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

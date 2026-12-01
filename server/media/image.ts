@@ -117,3 +117,33 @@ export async function outroFrame(logo: Buffer | null, background: string, title:
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><text x="50%" y="52%" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-weight="700" font-size="${size}" fill="#FFFFFF">${escapeXml(title)}</text></svg>`;
   return canvas.composite([{ input: Buffer.from(svg) }]).png().toBuffer();
 }
+
+export type ResizeMode = 'crop' | 'blur' | 'fill';
+
+/**
+ * Görseli başka bir ölçüye uyarlar, üretim yapmadan ve ücretsiz:
+ * - `crop`: taşan kısım, ilgi çekici bölge korunarak kırpılır;
+ * - `blur`: görselin tamamı ortada durur, boşluğu kendi bulanık kopyası doldurur;
+ * - `fill`: görselin tamamı ortada durur, boşluk düz renkle (ör. marka rengi) dolar.
+ */
+export async function resizeTo(media: Media, width: number, height: number, mode: ResizeMode, background = '#ffffff'): Promise<Media> {
+  if (mode === 'crop') return fitImage(media, width, height);
+  const source = await sharp(media.data, { animated: false }).rotate().toBuffer();
+  const meta = await sharp(source).metadata();
+  const transparent = !!meta.hasAlpha && mode === 'fill' && background === 'transparent';
+  const foreground = await sharp(source).resize(width, height, { fit: 'inside', kernel: 'lanczos3' }).toBuffer();
+  const fg = await sharp(foreground).metadata();
+  const left = Math.round((width - (fg.width ?? width)) / 2);
+  const top = Math.round((height - (fg.height ?? height)) / 2);
+
+  let base: ReturnType<typeof sharp>;
+  if (mode === 'blur') {
+    const sigma = Math.max(8, Math.round(Math.max(width, height) / 45));
+    base = sharp(await sharp(source).resize(width, height, { fit: 'cover' }).blur(sigma).modulate({ brightness: 0.82, saturation: 1.05 }).toBuffer());
+  } else {
+    base = sharp({ create: { width, height, channels: 4, background: transparent ? { r: 0, g: 0, b: 0, alpha: 0 } : background } });
+  }
+  const composed = base.composite([{ input: foreground, left, top }]);
+  if (transparent || (meta.hasAlpha && mode === 'fill')) return { data: await composed.png({ compressionLevel: 8 }).toBuffer(), mime: 'image/png' };
+  return { data: await composed.flatten({ background: '#ffffff' }).jpeg({ quality: 93, chromaSubsampling: '4:4:4' }).toBuffer(), mime: 'image/jpeg' };
+}
