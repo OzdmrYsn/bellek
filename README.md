@@ -124,6 +124,7 @@ Bellek hesapla açılır. İlk açılışta bir **takım sahibi** hesabı oluşt
 - **Kim üretti:** Kütüphanede her dosyanın köşesinde onu üreten ya da yükleyen üyenin resmi görünür; listeyi üyeye göre süzebilirsiniz.
 - **Sohbetler kişiseldir:** Herkes kendi sohbetlerini görür. “Herkesin sohbetlerini görebilir” yetkisi okuma verir; başkasının sohbetine yalnızca takım sahibi yazabilir. Hafıza, kütüphane ve içerikler takımın ortak malıdır.
 - **Güvenlik:** Şifreler tuzlanmış scrypt özeti olarak saklanır; API anahtarlarının tamamı hiçbir üyeye gösterilmez. Hatalı giriş denemeleri sınırlanır. Üyenin şifresini sıfırlayabilir, hesabını kapatabilir ya da takımdan çıkarabilirsiniz (sohbetleri size devredilir). Ayarlar → Takım → **Etkinlik** kimin ne zaman giriş yaptığını, neyi sildiğini, hangi yetkinin ve anahtarın değiştiğini gösterir.
+- **Şifrenizi unuttuysanız:** Üyenin şifresini takım sahibi ya da yöneticisi Ayarlar › Takım'dan sıfırlar. Takımın sahibi şifresini unuttuysa Bellek'in kurulu olduğu bilgisayarda `npm run sifre-sifirla` çalıştırır (başka bir hesap için `npm run sifre-sifirla -- ad@ornek.com`). Komut geçici bir şifre yazar ve açık oturumları kapatır; bu şifreyle girince hemen yeni şifre istenir.
 - **Yedekten dönmek hesapları değiştirmez:** Eski bir yedeğe döndüğünüzde ya da arşiv içe aktardığınızda içerik değişir, hesaplar ve oturumlar şimdiki hâliyle kalır.
 
 Takım arkadaşlarınızın kendi bilgisayarlarından girebilmesi için Bellek'i ağa açık başlatın: `HOST=0.0.0.0 npm start`. Girecekleri adres Ayarlar → Takım'da yazar.

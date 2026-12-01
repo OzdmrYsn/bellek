@@ -160,7 +160,7 @@ export function LoginScreen({ state }: { state: AuthState }) {
           {busy && <Spinner />} Giriş yap
         </button>
       </form>
-      <p className="hint mt-5">Hesabınız yoksa ya da şifrenizi unuttuysanız takım yöneticinize yazın.</p>
+      <p className="hint mt-5">Hesabınız yoksa ya da şifrenizi unuttuysanız takım yöneticinize yazın. Takımın sahibiyseniz Bellek’in kurulu olduğu bilgisayarda <code className="font-mono text-[0.92em]">npm run sifre-sifirla</code> komutunu çalıştırın.</p>
     </Splash>
   );
 }

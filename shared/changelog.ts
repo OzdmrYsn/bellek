@@ -64,6 +64,11 @@ export const CHANGELOG: ChangeEntry[] = [
       },
       {
         kind: 'new',
+        title: 'Şifremi unuttum',
+        body: 'Takımın sahibi şifresini unutursa Bellek’in kurulu olduğu bilgisayarda terminalde `npm run sifre-sifirla` komutunu çalıştırır; başka bir hesap için sonuna e-posta adresi yazılır. Komut geçici bir şifre üretir ve hesabın açık oturumlarını kapatır. Bu şifreyle girince Bellek hemen yalnızca sizin bileceğiniz yeni bir şifre ister; geçici şifre bir daha işe yaramaz. Üyelerin şifresini yine Ayarlar › Takım’dan sıfırlayabilirsiniz.',
+      },
+      {
+        kind: 'new',
         title: 'Yayın zamanı gelince otomatik paylaşıma hazır',
         body: 'Tarihi gelen her “Planlandı” gönderi bir kez duyurulur ve “Yayın zamanı geldi” webhook’u gönderinin metni, etiketleri ve görselleriyle birlikte gider. Zapier, Make ya da n8n ile bağlayıp Instagram, LinkedIn ve diğer platformlara otomatik paylaşabilirsiniz. Tarihi değiştirirseniz yeniden duyurulur; bir günden eski kaçırılmış tarihler sessizce geçilir.',
         link: '/ayarlar/entegrasyonlar',
