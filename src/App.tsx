@@ -1,11 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Suspense, lazy, useEffect } from 'react';
 import { Navigate, Route, Routes, matchPath, useLocation, useNavigate } from 'react-router';
-import { InviteScreen, LoginScreen, SetupScreen, Splash, WelcomeScreen } from './auth/AuthScreens.tsx';
+import { InviteScreen, SetupScreen, Splash, WelcomeScreen } from './auth/AuthScreens.tsx';
+import { HomePage, LoginScreen } from './auth/Home.tsx';
 import { PostEditorRoute } from './content/PostEditor.tsx';
 import { PostsPage } from './content/PostsPage.tsx';
 import { CampaignReviewPage } from './content/CampaignReviewPage.tsx';
 import { ReviewPage } from './content/ReviewPage.tsx';
+import { rememberAccount } from './lib/accounts.ts';
 import { authKey, useAuth } from './lib/auth.ts';
 import { useLive } from './lib/live.ts';
 import { useBootstrap } from './lib/queries.ts';
@@ -47,6 +49,7 @@ export function App() {
 
 function Studio() {
   const client = useQueryClient();
+  const location = useLocation();
   const theme = useUI((state) => state.theme);
   const auth = useAuth();
   const user = auth.data?.user ?? null;
@@ -58,6 +61,12 @@ function Studio() {
 
   useEffect(() => applyTheme(theme), [theme]);
 
+  // Giriş yapan hesap bu cihazda hatırlanır: çıkınca ana sayfada tek tıkla seçilebilir.
+  const remembered = allowed ? user : null;
+  useEffect(() => {
+    if (remembered) void rememberAccount(remembered);
+  }, [remembered?.id, remembered?.name, remembered?.avatarUrl]);
+
   // Oturum sonradan düşerse (süresi doldu, hesap kapatıldı) giriş ekranına dön.
   useEffect(() => {
     const onExpired = () => void client.invalidateQueries({ queryKey: authKey });
@@ -68,7 +77,14 @@ function Studio() {
   if (auth.data && !user) {
     return (
       <>
-        {auth.data.setup ? <SetupScreen state={auth.data} /> : <LoginScreen state={auth.data} />}
+        {auth.data.setup ? (
+          <SetupScreen state={auth.data} />
+        ) : location.pathname === '/' ? (
+          <HomePage state={auth.data} />
+        ) : (
+          // Giriş sayfası; oturum bir sayfadayken düştüyse de burası açılır ve girince o sayfaya dönülür.
+          <LoginScreen state={auth.data} />
+        )}
         <Toasts />
       </>
     );

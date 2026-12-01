@@ -6,6 +6,7 @@ import { api } from '../lib/api.ts';
 import { adoptSession, setMe, signOut } from '../lib/auth.ts';
 import { Field, Logo, Notice, Spinner } from '../ui/kit.tsx';
 import { AvatarPicker } from './AvatarPicker.tsx';
+import { SetupIntro } from './Home.tsx';
 
 export function Splash({ children, wide }: { children: ReactNode; wide?: boolean }) {
   return (
@@ -101,12 +102,8 @@ export function SetupScreen({ state }: { state: AuthState }) {
 
   const ready = name.trim() && email.trim() && password.length >= 8 && (state.setupMode !== 'code' || code);
   return (
-    <Splash wide>
-      <h1 className="mt-5 text-xl font-semibold">Hesabınızı oluşturun</h1>
-      <p className="mt-1.5 text-[0.93rem] leading-relaxed text-ink-2">
-        Bu hesap takımın sahibi olur. Arkadaşlarınızı sonra Ayarlar → Takım bölümünden kendiniz eklersiniz.
-      </p>
-      <form onSubmit={submit} className="mt-6 flex w-full flex-col gap-3.5 text-left">
+    <SetupIntro>
+      <form onSubmit={submit} className="flex w-full flex-col gap-3.5 text-left">
         <Field label="Adınız">
           <input className="input" autoFocus autoComplete="name" value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
         </Field>
@@ -128,40 +125,9 @@ export function SetupScreen({ state }: { state: AuthState }) {
         <button type="submit" className="btn btn-primary mt-1" disabled={busy || !ready}>
           {busy && <Spinner />} Takımı kur
         </button>
-        <p className="hint text-center">Var olan hafızanız, kütüphaneniz ve sohbetleriniz olduğu gibi kalır.</p>
+        <p className="hint">Var olan hafızanız, kütüphaneniz ve sohbetleriniz olduğu gibi kalır.</p>
       </form>
-    </Splash>
-  );
-}
-
-export function LoginScreen({ state }: { state: AuthState }) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const { busy, error, submit } = useSubmit(() => api.post<AuthState>('/api/auth/login', { email, password }), adoptSession);
-  return (
-    <Splash>
-      <h1 className="mt-5 text-xl font-semibold">{state.teamName || 'Bellek'}</h1>
-      <p className="mt-1 text-[0.93rem] text-ink-2">Hesabınızla giriş yapın.</p>
-      <form onSubmit={submit} className="mt-6 flex w-full flex-col gap-3 text-left">
-        <input
-          type="email"
-          autoFocus
-          className="input"
-          placeholder="E-posta"
-          aria-label="E-posta"
-          autoComplete="username"
-          aria-invalid={!!error || undefined}
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-        />
-        <PasswordInput label="Şifre" placeholder="Şifre" autoComplete="current-password" invalid={!!error} value={password} onChange={setPassword} />
-        {error && <p className="text-[0.85rem] text-danger" role="alert">{error}</p>}
-        <button type="submit" className="btn btn-primary" disabled={busy || !email.trim() || !password}>
-          {busy && <Spinner />} Giriş yap
-        </button>
-      </form>
-      <p className="hint mt-5">Hesabınız yoksa ya da şifrenizi unuttuysanız takım yöneticinize yazın. Takımın sahibiyseniz Bellek’in kurulu olduğu bilgisayarda <code className="font-mono text-[0.92em]">npm run sifre-sifirla</code> komutunu çalıştırın.</p>
-    </Splash>
+    </SetupIntro>
   );
 }
 

@@ -1005,7 +1005,13 @@ export interface AuthState {
    */
   setupMode: 'open' | 'code' | 'local-only';
   user: Me | null;
+  /** Yalnızca oturum açıkken dolu; giriş yapmamış birine takımın adı söylenmez. */
   teamName: string;
+  /**
+   * İstek Bellek'in çalıştığı bilgisayardan geldiyse bu kurulumun yeri; ana sayfada yeni bir
+   * takım kurma yolunu göstermek için. Ağdaki başka bir cihaza hiç gönderilmez.
+   */
+  machine: { dataDir: string; port: number; platform: string } | null;
 }
 
 export interface SetupInput {

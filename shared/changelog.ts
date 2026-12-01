@@ -64,6 +64,11 @@ export const CHANGELOG: ChangeEntry[] = [
       },
       {
         kind: 'new',
+        title: 'Ana sayfa ve giriş sayfası',
+        body: 'Oturum kapalıyken Bellek artık bir ana sayfayla açılıyor: Bellek’in ne yaptığı, bir markanın içeriğinin tanıtmaktan yayına kadar izlediği yol ve verilerin nerede durduğu. Koyu bir masada duran kontakt baskıda kareler karanlıktan belirir, turuncu kalem birini daire içine alır ve üstüne bir büyüteç gelir; fareyi başka bir karenin üstüne getirince büyüteç oraya kayar. Kareler sizin dosyalarınız değildir, sayfanın kendisi üretir: giriş yapmamış birine kütüphanenizden hiçbir şey gösterilmez. Takımın adı da artık yalnızca giriş yapınca görünür. “Giriş yap” ayrı bir sayfaya götürür: bu cihazda giriş yapılmış hesaplar listede durur, birine tıklayıp yalnızca şifrenizi yazarsınız; başka bir hesapla girebilir ya da bir hesabı listeden kaldırabilirsiniz (şifre hiçbir zaman saklanmaz). Davet bağlantınızı aynı sayfada yapıştırıp takıma katılırsınız. Bellek’in çalıştığı bilgisayardan açıldığında “Yeni takım kur” aynı bilgisayarda, verileri ayrı duran ikinci bir takımı nasıl açacağınızı gösterir; iki takımın oturumları birbirini kapatmaz. Oturumunuz bir sayfadayken düşerse giriş yapınca o sayfaya dönersiniz.',
+      },
+      {
+        kind: 'new',
         title: 'Şifremi unuttum',
         body: 'Takımın sahibi şifresini unutursa Bellek’in kurulu olduğu bilgisayarda terminalde `npm run sifre-sifirla` komutunu çalıştırır; başka bir hesap için sonuna e-posta adresi yazılır. Komut geçici bir şifre üretir ve hesabın açık oturumlarını kapatır. Bu şifreyle girince Bellek hemen yalnızca sizin bileceğiniz yeni bir şifre ister; geçici şifre bir daha işe yaramaz. Üyelerin şifresini yine Ayarlar › Takım’dan sıfırlayabilirsiniz.',
       },
@@ -353,7 +358,7 @@ export const CHANGELOG: ChangeEntry[] = [
       {
         kind: 'improved',
         title: 'Yükseltme provası yapıldı',
-        body: 'Bu güncelleme veritabanınızı tek seferde on üç sürüm ileri taşıyor (4 → 17). Önceki sürümün koduyla hesaplar, marka, görseller, sohbetler, planlı ve onaydaki gönderiler, kampanya, tasarım ve webhook içeren bir deneme verisi kurup yükselttim: 30 ayrı ekranın verisi alan alan karşılaştırıldı, hiçbir şey kaybolmadı ya da değişmedi, eski şifreler ve oturumlar geçerli kaldı, eski onay bağlantıları çalışmaya devam etti; yükseltmeden önce yazılmış gönderi metinleri sürüm geçmişinde “İlk hâli” olarak görünüyor. Yükseltmeden hemen önce otomatik bir yedek alınıyor (Ayarlar › Veri ve yedekleme’de, adında “surum4” geçen dosya). O yedeğe dönerseniz yeniden yükseltilir; önceki sürüme dönmeniz gerekirse de eski kod yükseltilmiş veritabanını sorunsuz açıyor.',
+        body: 'Bu güncelleme veritabanınızı tek seferde on dört sürüm ileri taşıyor (4 → 18). Önceki sürümün koduyla hesaplar, marka, görseller, sohbetler, planlı ve onaydaki gönderiler, kampanya, tasarım ve webhook içeren bir deneme verisi kurup yükselttim: 30 ayrı ekranın verisi alan alan karşılaştırıldı, hiçbir şey kaybolmadı ya da değişmedi, eski şifreler ve oturumlar geçerli kaldı, eski onay bağlantıları çalışmaya devam etti; yükseltmeden önce yazılmış gönderi metinleri sürüm geçmişinde “İlk hâli” olarak görünüyor. Yükseltmeden hemen önce otomatik bir yedek alınıyor (Ayarlar › Veri ve yedekleme’de, adında “surum4” geçen dosya). O yedeğe dönerseniz yeniden yükseltilir; önceki sürüme dönmeniz gerekirse de eski kod yükseltilmiş veritabanını sorunsuz açıyor.',
       },
       {
         kind: 'improved',

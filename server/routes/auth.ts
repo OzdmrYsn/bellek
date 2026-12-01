@@ -8,7 +8,7 @@ import {
   Forbidden, assertLoginAllowed, burnPassword, clearLoginFailures, clearSessionCookie, clientIp, createSession,
   deleteSession, deleteSessionsOf, describeDevice, listSessions, passwordProblem, recordLoginFailure, setSessionCookie, verifyPassword,
 } from '../auth.ts';
-import { LOCAL_HOSTS, PASSWORD, hostOnly } from '../config.ts';
+import { DATA_DIR, LOCAL_HOSTS, PASSWORD, PORT, hostOnly } from '../config.ts';
 import { emit } from '../events.ts';
 import { actorOf, identify } from '../middleware/auth.ts';
 import { noteLoginDevice, notifyJoined } from '../notifications.ts';
@@ -24,15 +24,26 @@ export const publicAuthRouter = Router();
 export const accountRouter = Router();
 export const avatarRouter = Router();
 
+/** İstek Bellek'in çalıştığı bilgisayardan, yerel bir adresle mi geldi. */
+function fromThisMachine(req: Request): boolean {
+  const address = clientIp(req);
+  return (address === '127.0.0.1' || address === '::1') && LOCAL_HOSTS.has(hostOnly(req.headers.host));
+}
+
 function setupMode(req: Request): AuthState['setupMode'] {
   if (PASSWORD) return 'code';
-  const address = clientIp(req);
-  const sameMachine = address === '127.0.0.1' || address === '::1';
-  return sameMachine && LOCAL_HOSTS.has(hostOnly(req.headers.host)) ? 'open' : 'local-only';
+  return fromThisMachine(req) ? 'open' : 'local-only';
 }
 
 function authState(req: Request, actor: Actor | undefined): AuthState {
-  return { setup: countUsers() === 0, setupMode: setupMode(req), user: actor ? toMe(actor) : null, teamName: teamName() };
+  return {
+    setup: countUsers() === 0,
+    setupMode: setupMode(req),
+    user: actor ? toMe(actor) : null,
+    // Takımın adı yalnızca giriş yapmış üyeye söylenir; giriş sayfasını açan herkes görmez.
+    teamName: actor ? teamName() : '',
+    machine: fromThisMachine(req) ? { dataDir: DATA_DIR, port: PORT, platform: process.platform } : null,
+  };
 }
 
 function signIn(req: Request, res: Response, actor: Actor): void {

@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import type { SessionInfo } from '../shared/types.ts';
+import { PORT } from './config.ts';
 import { all, get, newId, now, run, type Row } from './db.ts';
 import { disconnectSession, disconnectSessions } from './events.ts';
 
@@ -63,7 +64,9 @@ export function passwordProblem(password: unknown): string | null {
 const SESSION_DAYS = 30;
 const SESSION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000;
 const TOUCH_MS = 5 * 60 * 1000;
-const COOKIE = 'bellek_oturum';
+// Tarayıcılar çerezi bağlantı noktasına göre ayırmaz: aynı bilgisayarda ikinci bir takım
+// (ör. localhost:8788) aynı adlı çerezi kullansa birine girmek ötekinden çıkarırdı.
+const COOKIE = PORT === 8787 ? 'bellek_oturum' : `bellek_oturum_${PORT}`;
 
 function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
