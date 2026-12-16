@@ -63,11 +63,14 @@ function fileName(disposition: string | null, url: URL, fallback: string): strin
   }
 }
 
-/** Genel internetteki bir adresi, boyut sınırıyla geçici bir dosyaya indirir. */
-async function download(input: string, maxBytes: number): Promise<{ file: string; type: string; name: string }> {
+/**
+ * Genel internetteki bir adresi, boyut sınırıyla geçici bir dosyaya indirir. `trustedOrigin`,
+ * yapılandırılmış bir API kökeninin (testlerde yerel sahte sunucu) denetimden muaf tutulmasıdır.
+ */
+export async function download(input: string, maxBytes: number, trustedOrigin?: string): Promise<{ file: string; type: string; name: string }> {
   let url = new URL(input);
   for (let hop = 0; hop < 8; hop++) {
-    await assertPublic(url);
+    if (url.origin !== trustedOrigin) await assertPublic(url);
     const response = await fetch(url, {
       redirect: 'manual',
       signal: AbortSignal.timeout(10 * 60 * 1000),

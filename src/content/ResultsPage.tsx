@@ -143,7 +143,8 @@ export default function ResultsPage() {
   const canRemember = useCan('memory.edit');
   const canLearn = canGenerate && canRemember && app.models.some((m) => m.model.kind === 'text');
   const [range, setRange] = useState('90');
-  const [brand, setBrand] = useState('');
+  // Marka sayfasından gelen bağlantı (?marka=) o markayla açılır.
+  const [brand, setBrand] = useState(() => new URLSearchParams(window.location.search).get('marka') ?? '');
   const [learning, setLearning] = useState(false);
   const [suggestions, setSuggestions] = useState<MemorySuggestion[] | null>(null);
   // Yalnızca yayınlananlar: gelecekteki taslaklar liste sınırını doldurup eski sonuçları dışarıda bırakmasın.

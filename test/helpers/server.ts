@@ -116,6 +116,13 @@ export class Client {
     return { status: res.status, data: data as T };
   }
 
+  /** Tarayıcının bir adrese gitmesi gibi: yönlendirme izlenmez, gidilecek adres döner. */
+  async navigate(url: string): Promise<{ status: number; location: string | null }> {
+    const res = await fetch(`${this.base}${url}`, { redirect: 'manual', headers: this.cookie ? { Cookie: this.cookie } : {} });
+    await res.arrayBuffer();
+    return { status: res.status, location: res.headers.get('location') };
+  }
+
   /** Çok parçalı form gönderir (dosya yükleme). */
   async upload<T = unknown>(url: string, form: FormData): Promise<{ status: number; data: T }> {
     const res = await fetch(`${this.base}${url}`, {
@@ -189,6 +196,10 @@ export class Client {
 
   patch<T = unknown>(url: string, body: unknown) {
     return this.request<T>('PATCH', url, body);
+  }
+
+  put<T = unknown>(url: string, body: unknown) {
+    return this.request<T>('PUT', url, body);
   }
 
   del<T = unknown>(url: string) {

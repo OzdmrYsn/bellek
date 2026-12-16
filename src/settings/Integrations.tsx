@@ -10,6 +10,7 @@ import { attempt, confirmDialog, toast } from '../lib/store.ts';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Empty, Field, IconButton, Notice, Spinner, Switch } from '../ui/kit.tsx';
 import { Menu } from '../ui/Popover.tsx';
+import { ConnectionsSection } from './Connections.tsx';
 
 const MASK = '••••';
 
@@ -241,6 +242,7 @@ export function IntegrationsSection() {
 
   return (
     <>
+      <ConnectionsSection />
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div className="max-w-[40rem]">
           <h2 className="text-[1.08rem] font-semibold">Webhook'lar</h2>

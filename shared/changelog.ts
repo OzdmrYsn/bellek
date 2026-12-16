@@ -29,6 +29,31 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-16-baglantilar',
+    date: '2026-12-16',
+    title: 'Google Drive ve Instagram bağlantıları',
+    summary: 'Kütüphaneden Drive’a gönderin; markanın Instagram hesabını Hafıza’ya aktarıp markayı tanıtın.',
+    items: [
+      {
+        kind: 'new',
+        title: 'Instagram’dan tanı',
+        body: 'Hafıza’da bir markayı açın, “Kimlik ve ses”teki “Instagram’dan tanı”ya basın ve hesabı yazın (@marka ya da profil bağlantısı). Son 12, 24 ya da 50 gönderi okunur: biyografi tanıtıma, web sitesi ve profil fotoğrafı (logo olarak) markaya, gönderilerin görselleri “Örnek” olarak eklenir. İsterseniz gönderiler İçerik’e beğeni ve yorum sayılarıyla “yayınlandı” olarak girer; Sonuçlar ve aylık rapor dolar, yeniden aktarınca çoğalmaz, sayılar güncellenir. Yapay zekâ da biyografi, açıklamalar ve görsellerden sektörü, hedef kitleyi, renkleri ve görsel üslubu çıkarır, ses tonu için öneriler sunar. Yalnızca boş alanlar doldurulur.',
+      },
+      {
+        kind: 'new',
+        title: 'Instagram bağlantısı',
+        body: 'Ayarlar › Entegrasyonlar › Instagram: ajansınızın Instagram işletme hesabının Meta anahtarını bir kez girin; herkese açık her işletme ve içerik üreticisi hesabı okunabilir. Kurulum adımları kartın “Nasıl bağlanır?” kısmında. Uygulama kimliği ve gizli anahtarı da verirseniz bağlantının süresi dolmaz.',
+        link: '/ayarlar/entegrasyonlar',
+      },
+      {
+        kind: 'new',
+        title: 'Drive’a gönder',
+        body: 'Ayarlar › Entegrasyonlar’da Google Drive’ı bağlayın; sonra Kütüphane’de görsel ve videoları seçip “Drive’a gönder”. “Acme Kahve / Aralık” gibi bir yol yazarsanız iç içe klasörler açılır. Bellek yalnızca kendi açtığı klasörleri ve gönderdiği dosyaları görür; Drive’ınızın geri kalanına erişemez.',
+        link: '/kutuphane',
+      },
+    ],
+  },
+  {
     id: '2026-12-16-gunluk-kullanim',
     date: '2026-12-16',
     title: 'Günlük kullanım için yeni özellikler',

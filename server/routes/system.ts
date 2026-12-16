@@ -1,3 +1,5 @@
+import { driveConnected } from '../web/drive.ts';
+import { instagramConnected } from '../web/instagram.ts';
 import { Router } from 'express';
 import { canTranscribe } from '../media/speech.ts';
 import { spawn } from 'node:child_process';
@@ -41,6 +43,8 @@ function bootstrap(actor: Actor): Bootstrap {
       local: HOST === '127.0.0.1' || HOST === 'localhost',
       fal: !!listProviders().find((p) => p.id === 'fal' && p.enabled && p.hasKey),
       transcribe: canTranscribe(),
+      drive: driveConnected(),
+      instagram: instagramConnected(),
     },
     settings: getSettings(),
     // Model seçici herkese gerekir; sağlayıcılar ve anahtar ipuçları yalnızca yetkiliye gider.

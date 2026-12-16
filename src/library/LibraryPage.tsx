@@ -1,5 +1,5 @@
 import {
-  Camera, Clapperboard, Copy, FolderMinus, Heart, Images, Link2, MoreHorizontal, PackageOpen, Search, Trash2, Upload, UserPlus, X,
+  Camera, Clapperboard, Copy, FolderMinus, HardDrive, Heart, Images, Link2, MoreHorizontal, PackageOpen, Search, Trash2, Upload, UserPlus, X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -15,6 +15,7 @@ import { AssetTile } from './AssetTile.tsx';
 import { DuplicatesDialog } from './Similar.tsx';
 import { UnusedDialog } from './Unused.tsx';
 import { LinkImportDialog } from './LinkImportDialog.tsx';
+import { DriveDialog } from './DriveDialog.tsx';
 import { AddToCollection, CollectionBanner, CollectionDialog, useCollections } from './Collections.tsx';
 import { EntityPickerDialog } from './EntityPicker.tsx';
 import { MontageDialog } from './MontageDialog.tsx';
@@ -74,6 +75,7 @@ export function LibraryPage() {
   const [duplicates, setDuplicates] = useState(false);
   const [unused, setUnused] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [driving, setDriving] = useState(false);
   const team = app.team.members;
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -378,6 +380,11 @@ export function LibraryPage() {
                 <Clapperboard /> Montajla
               </button>
             )}
+            {app.app.drive && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDriving(true)} title="Seçilenleri Google Drive’a yükle">
+                <HardDrive /> Drive’a gönder
+              </button>
+            )}
             {canFavorite && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => void bulk('favorite')}>
                 <Heart /> Favorile
@@ -450,6 +457,7 @@ export function LibraryPage() {
 
       <DuplicatesDialog open={duplicates} onClose={() => setDuplicates(false)} />
       <LinkImportDialog open={linking} onClose={() => setLinking(false)} />
+      <DriveDialog assetIds={selected} open={driving} onClose={() => setDriving(false)} onDone={() => setSelected([])} />
       <UnusedDialog open={unused} onClose={() => setUnused(false)} />
 
       <MontageDialog

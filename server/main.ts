@@ -1,3 +1,4 @@
+import { connectionsRouter } from './routes/connections.ts';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -122,6 +123,7 @@ app.use('/api/posts', postRouter);
 app.use('/api/campaigns', campaignRouter);
 app.use('/api/designs', designRouter);
 app.use('/api/integrations', need('settings.manage'), integrationsRouter);
+app.use('/api/connections', connectionsRouter);
 app.use('/api/auth', accountRouter);
 app.use('/api/avatars', avatarRouter);
 app.use('/api/team', teamsRouter);

@@ -1,3 +1,5 @@
+import { can } from '../../shared/permissions.ts';
+import { importInstagram, type InstagramImportInput } from '../web/instagram.ts';
 import { Router } from 'express';
 import type { EntityAssetRole, VoiceLearning } from '../../shared/types.ts';
 import { VOICE_SAMPLE_LIMIT, parsePastPosts, voiceStats } from '../../shared/voice.ts';
@@ -142,6 +144,22 @@ entityRouter.post('/:id/voice', need('memory.edit', 'studio.generate'), voiceUpl
   const stats = voiceStats(unique);
   const learned = await learnVoice(entity.id, sample);
   const result: VoiceLearning = { ...stats, sampleCount: sample.length, ...learned };
+  res.json(result);
+});
+
+/**
+ * Markanın Instagram hesabını içe aktarır: profil, gönderiler (görselleriyle, istenirse
+ * "yayınlandı" kayıtları olarak) ve yapay zekâyla marka kimliği ile ses tonu önerileri.
+ */
+entityRouter.post('/:id/instagram', need('memory.edit'), needAny('library.edit', 'studio.generate', 'content.edit'), async (req, res) => {
+  const body = (req.body ?? {}) as InstagramImportInput;
+  const actor = actorOf(req);
+  // Gönderi kayıtları ve yapay zekâ ayrı yetkiler ister; yetkisi olmayan üye için o kısım atlanır.
+  const result = await importInstagram(
+    String(req.params.id),
+    { ...body, posts: !!body.posts && can(actor, 'content.edit'), learn: !!body.learn && can(actor, 'studio.generate') },
+    actor.id,
+  );
   res.json(result);
 });
 

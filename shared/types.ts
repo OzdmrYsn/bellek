@@ -346,6 +346,8 @@ export interface PostData {
   slides?: Slide[];
   /** Yayın sonrası elle girilen sonuçlar. */
   metrics?: PostMetrics;
+  /** Dışarıdan içe aktarılan gönderinin kaynağı; yeniden aktarımda aynı gönderi güncellenir. */
+  source?: { kind: 'instagram'; id: string; url: string };
 }
 
 export type ReviewStatus = 'pending' | 'approved' | 'changes';
@@ -713,6 +715,54 @@ export interface VoiceLearning {
   notes: string[];
 }
 
+// ───────────────────────── Bağlantılar (Google Drive, Instagram) ─────────────────────────
+
+export interface DriveStatus {
+  /** İstemci kimliği ve gizli anahtarı girilmiş. */
+  configured: boolean;
+  connected: boolean;
+  /** Bağlı Google hesabının e-postası. */
+  account: string | null;
+  clientIdHint: string;
+  /** Google Cloud'daki OAuth istemcisine eklenecek yönlendirme adresi. */
+  redirectUri: string;
+}
+
+export interface InstagramStatus {
+  connected: boolean;
+  /** Anahtarın bağlı olduğu, takımın kendi Instagram işletme hesabı. */
+  username: string | null;
+  page: string | null;
+}
+
+export interface ConnectionsStatus {
+  drive: DriveStatus;
+  instagram: InstagramStatus;
+}
+
+export interface DriveUpload {
+  uploaded: number;
+  folderUrl: string;
+  failed: { assetId: string; error: string }[];
+}
+
+/** Instagram'dan markaya aktarmanın özeti. */
+export interface InstagramImport {
+  profile: { username: string; name: string; biography: string; website: string; followers: number | null; mediaCount: number | null };
+  /** Okunan gönderi sayısı. */
+  media: number;
+  /** Kütüphaneye alınıp markaya bağlanan dosya sayısı. */
+  assets: number;
+  logo: boolean;
+  posts: { created: number; updated: number };
+  /** Yapay zekâ kimlik alanlarını doldurdu. */
+  analyzed: boolean;
+  /** Ses tonu önerileri; kaydedilmez, kullanıcı seçer. */
+  voice: VoiceLearning | null;
+  failed: string[];
+  entity: EntityDetail;
+}
+
 export interface MemorySuggestion {
   content: string;
   category: MemoryCategory;
@@ -745,7 +795,7 @@ export interface BackupStatus {
 }
 
 export interface Bootstrap {
-  app: { name: string; version: string; dataDir: string; mock: boolean; ffmpeg: boolean; local: boolean; fal: boolean; transcribe: boolean };
+  app: { name: string; version: string; dataDir: string; mock: boolean; ffmpeg: boolean; local: boolean; fal: boolean; transcribe: boolean; drive: boolean; instagram: boolean };
   settings: Settings;
   providers: ProviderInfo[];
   models: ModelRef[];

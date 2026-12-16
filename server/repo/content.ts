@@ -177,7 +177,22 @@ function cleanData(data: PostData | undefined, base: PostData = {}): PostData {
     }
     next.metrics = metrics;
   }
+  if (data.source !== undefined) {
+    const source = data.source;
+    if (source && source.kind === 'instagram' && source.id) {
+      next.source = { kind: 'instagram', id: String(source.id).slice(0, 80), url: String(source.url ?? '').slice(0, 300) };
+    } else delete next.source;
+  }
   return next;
+}
+
+/** İçe aktarılmış bir gönderiyi kaynağındaki kimliğiyle bulur. */
+export function findPostBySource(kind: 'instagram', sourceId: string): Post | undefined {
+  const row = get<{ id: string }>(
+    `SELECT id FROM posts WHERE deleted_at IS NULL AND json_extract(data, '$.source.kind') = ? AND json_extract(data, '$.source.id') = ? LIMIT 1`,
+    kind, sourceId,
+  );
+  return row ? getPost(row.id) : undefined;
 }
 
 function normalizeDate(value: string | null | undefined): string | null {

@@ -1,12 +1,13 @@
-import { AudioLines, Globe, Pipette, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { AudioLines, Camera, Globe, Pipette, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { BrandColor, BrandColorRole, EntityData, EntityDetail } from '../../shared/types.ts';
+import type { BrandColor, BrandColorRole, EntityData, EntityDetail, VoiceLearning } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { keys, queryClient } from '../lib/queries.ts';
 import { attempt, toast } from '../lib/store.ts';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Field, IconButton, Spinner } from '../ui/kit.tsx';
 import { extractPalette } from './palette.ts';
+import { InstagramDialog } from './InstagramDialog.tsx';
 import { VoiceDialog } from './VoiceDialog.tsx';
 
 const ROLES: { id: BrandColorRole; label: string }[] = [
@@ -142,6 +143,8 @@ export function BrandKit({ entity }: { entity: EntityDetail }) {
   const [extracting, setExtracting] = useState(false);
   const [siteOpen, setSiteOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceInitial, setVoiceInitial] = useState<VoiceLearning | null>(null);
+  const [instagramOpen, setInstagramOpen] = useState(false);
   const [sampling, setSampling] = useState(false);
 
   useEffect(() => setData(entity.data), [entity.data]);
@@ -249,6 +252,9 @@ export function BrandKit({ entity }: { entity: EntityDetail }) {
       <div>
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h3 className="flex-1 text-[0.95rem] font-semibold">Kimlik ve ses</h3>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setInstagramOpen(true)}>
+            <Camera /> Instagram’dan tanı
+          </button>
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSiteOpen(true)}>
             <Globe /> Web sitesinden çek
           </button>
@@ -325,7 +331,24 @@ export function BrandKit({ entity }: { entity: EntityDetail }) {
       </div>
       <ExtractDialog entity={entity} open={extracting} onClose={() => setExtracting(false)} />
       <SiteDialog entity={entity} open={siteOpen} onClose={() => setSiteOpen(false)} />
-      <VoiceDialog entity={entity} open={voiceOpen} onClose={() => setVoiceOpen(false)} />
+      <VoiceDialog
+        entity={entity}
+        open={voiceOpen}
+        initial={voiceInitial}
+        onClose={() => {
+          setVoiceOpen(false);
+          setVoiceInitial(null);
+        }}
+      />
+      <InstagramDialog
+        entity={entity}
+        open={instagramOpen}
+        onClose={() => setInstagramOpen(false)}
+        onVoice={(voice) => {
+          setVoiceInitial(voice);
+          setVoiceOpen(true);
+        }}
+      />
     </div>
   );
 }

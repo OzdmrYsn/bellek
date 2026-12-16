@@ -41,7 +41,8 @@ function Choice({ checked, onChange, title, children }: { checked: boolean; onCh
  * dışa aktarımından, bir tablodan ya da yapıştırılarak gelir; Bellek'te yayınlanmış
  * gönderiler de katılabilir. Öneriler gösterilir, yalnızca seçilenler uygulanır.
  */
-export function VoiceDialog({ entity, open, onClose }: { entity: EntityDetail; open: boolean; onClose: () => void }) {
+/** `initial` verilirse (ör. Instagram aktarımından gelen öneriler) pencere doğrudan sonuçla açılır. */
+export function VoiceDialog({ entity, open, onClose, initial = null }: { entity: EntityDetail; open: boolean; onClose: () => void; initial?: VoiceLearning | null }) {
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState('');
   const [bellek, setBellek] = useState(true);
@@ -52,12 +53,23 @@ export function VoiceDialog({ entity, open, onClose }: { entity: EntityDetail; o
   const [notes, setNotes] = useState<string[]>([]);
   const input = useRef<HTMLInputElement>(null);
 
+  const accept = (body: VoiceLearning) => {
+    setResult(body);
+    setPick({ tone: !!body.tone, dos: !!body.dos, donts: !!body.donts, emoji: true });
+    const present = new Set(cleanHashtags(entity.data.hashtags ?? []).map((tag) => tag.toLocaleLowerCase('tr-TR')));
+    setTags(body.hashtags.filter((item) => !present.has(item.tag.toLocaleLowerCase('tr-TR'))).slice(0, 5).map((item) => item.tag));
+    setNotes(body.notes);
+  };
+
   useEffect(() => {
     if (!open) return;
     setFile(null);
     setText('');
-    setResult(null);
     setBusy(false);
+    if (initial) accept(initial);
+    else setResult(null);
+    // Yalnızca açılışta.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const analyze = async () => {
@@ -70,11 +82,7 @@ export function VoiceDialog({ entity, open, onClose }: { entity: EntityDetail; o
       const response = await fetch(`/api/entities/${entity.id}/voice`, { method: 'POST', body: form });
       const body = (await response.json().catch(() => ({}))) as VoiceLearning & { error?: string };
       if (!response.ok) throw new Error(body.error ?? 'Gönderiler incelenemedi.');
-      setResult(body);
-      setPick({ tone: !!body.tone, dos: !!body.dos, donts: !!body.donts, emoji: true });
-      const present = new Set(cleanHashtags(entity.data.hashtags ?? []).map((tag) => tag.toLocaleLowerCase('tr-TR')));
-      setTags(body.hashtags.filter((item) => !present.has(item.tag.toLocaleLowerCase('tr-TR'))).slice(0, 5).map((item) => item.tag));
-      setNotes(body.notes);
+      accept(body);
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Gönderiler incelenemedi.', 'error');
     } finally {
