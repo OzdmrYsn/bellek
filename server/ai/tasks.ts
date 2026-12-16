@@ -1,3 +1,4 @@
+import { getLanguage } from '../../shared/languages.ts';
 import { getFormat, getPlatform } from '../../shared/platforms.ts';
 import type {
   BrandColor, Campaign, DetectedPerson, Entity, EntityData, MemoryCategory, MemorySuggestion, PlatformId, Post, Slide,
@@ -18,6 +19,7 @@ import { entityBrief, splitStoredPrompt, storedPrompt } from './context.ts';
 import { localChecks, localScore, type BrandCheck, type BrandCheckIssue } from '../../shared/brandcheck.ts';
 import {
   ALT_TEXT_PROMPT, BRAND_CHECK_PROMPT, BRAND_PROMPT, DETECT_PROMPT, ENHANCE_PROMPT, FAVORITES_PROMPT, HASHTAG_PROMPT, INSIGHTS_PROMPT, SLIDES_PROMPT,
+  TRANSLATE_PROMPT, VOICE_PROMPT,
   campaignSystemPrompt, captionPrompt, planSystemPrompt, profilePrompt,
 } from './prompts.ts';
 
@@ -642,4 +644,120 @@ export async function duplicatePost(postId: string, input: DuplicateInput): Prom
     campaignId: post.campaignId,
     data: { headline: post.data.headline, subline: post.data.subline, slides: post.data.slides },
   });
+}
+
+// ───────────────────────── Çeviri ─────────────────────────
+
+/** Bir gönderinin başka dildeki metni; kaydedilmez, düzenleyici uygular ya da kopyaya yazılır. */
+export interface PostTranslation {
+  title: string;
+  caption: string;
+  hashtags: string[];
+  headline?: string;
+  subline?: string;
+  slides?: Slide[];
+}
+
+export interface TranslationDraft {
+  title?: string;
+  caption?: string;
+  hashtags?: string[] | string;
+}
+
+/**
+ * Gönderinin başlığını, metnini, etiketlerini ve (varsa) görsel üstü başlıklarla kaydırmalı
+ * karelerini hedef dile çevirir. `draft`: düzenleyicide henüz kaydedilmemiş metin.
+ */
+export async function translatePost(postId: string, languageId: string, draft: TranslationDraft = {}): Promise<PostTranslation> {
+  const post = getPost(postId);
+  if (!post || post.deletedAt) throw new NotFound('Gönderi bulunamadı.');
+  const language = getLanguage(languageId);
+  if (!language) throw new Invalid('Bu dil desteklenmiyor.');
+  const title = draft.title ?? post.title;
+  const caption = draft.caption ?? post.caption;
+  const hashtags = draft.hashtags !== undefined ? cleanHashtags(draft.hashtags) : post.hashtags;
+  const slides = post.data.slides?.filter((slide) => slide.headline || slide.body) ?? [];
+  if (!caption.trim() && !slides.length && !post.data.headline) throw new Invalid('Çevrilecek metin yok: önce gönderi metnini yazın.');
+
+  const parts = [
+    `Target language: ${language.english}`,
+    `Title:\n${title || '(none)'}`,
+    `Caption:\n${caption || '(none)'}`,
+    `Hashtags:\n${hashtags.join(' ') || '(none)'}`,
+    post.data.headline ? `Headline on the image:\n${post.data.headline}` : '',
+    post.data.subline ? `Subline on the image:\n${post.data.subline}` : '',
+    slides.length ? `Slides:\n${JSON.stringify(slides)}` : '',
+  ].filter(Boolean);
+  const result = await generateText(requireText(), {
+    system: TRANSLATE_PROMPT,
+    messages: [{ role: 'user', content: [{ type: 'text', text: `${postContext(post)}\n\n${parts.join('\n\n')}` }] }],
+    effort: 'medium',
+  });
+  const parsed = looseJson<{ title?: unknown; caption?: unknown; hashtags?: unknown; headline?: unknown; subline?: unknown; slides?: unknown }>(result.text);
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.caption !== 'string') {
+    throw new ProviderError('Model çeviriyi okunabilir biçimde döndürmedi. Yeniden deneyin.');
+  }
+  const translated: PostTranslation = {
+    title: (typeof parsed.title === 'string' && parsed.title.trim()) || title,
+    caption: parsed.caption.trim() || caption,
+    hashtags: cleanHashtags(Array.isArray(parsed.hashtags) ? parsed.hashtags.join(' ') : String(parsed.hashtags ?? '')).slice(0, getPlatform(post.platform).hashtagLimit),
+  };
+  if (post.data.headline && typeof parsed.headline === 'string') translated.headline = parsed.headline.trim();
+  if (post.data.subline && typeof parsed.subline === 'string') translated.subline = parsed.subline.trim();
+  if (slides.length && Array.isArray(parsed.slides)) {
+    const next = (parsed.slides as { headline?: unknown; body?: unknown }[])
+      .map((slide) => ({ headline: String(slide?.headline ?? '').trim(), body: String(slide?.body ?? '').trim() }))
+      .filter((slide) => slide.headline || slide.body);
+    // Kare sayısı tutmuyorsa çeviri kareleri bozmasın; kareler olduğu gibi kalır.
+    if (next.length === slides.length) translated.slides = next;
+  }
+  return translated;
+}
+
+/** Çeviriyi aynı medya, marka ve kampanyayla yeni bir taslak gönderi olarak açar. */
+export async function translateToCopy(postId: string, languageId: string, draft: TranslationDraft = {}): Promise<Post> {
+  const post = getPost(postId)!;
+  const language = getLanguage(languageId)!;
+  const translated = await translatePost(postId, languageId, draft);
+  return createPost({
+    brandId: post.brandId,
+    title: `${draft.title ?? post.title ?? ''}`.trim() ? `${(draft.title ?? post.title).trim()} · ${language.label}` : `Adsız gönderi · ${language.label}`,
+    platform: post.platform,
+    format: post.format,
+    caption: translated.caption,
+    hashtags: translated.hashtags,
+    assetIds: post.assetIds,
+    imagePrompt: post.imagePrompt,
+    status: 'draft',
+    notes: post.notes,
+    campaignId: post.campaignId,
+    data: {
+      headline: translated.headline ?? post.data.headline,
+      subline: translated.subline ?? post.data.subline,
+      slides: translated.slides ?? post.data.slides,
+    },
+  });
+}
+
+// ───────────────────────── Marka sesi ─────────────────────────
+
+/** Geçmiş gönderilerden ses tonu, “her zaman” ve “asla” kuralları ile hatırlanacak notlar. */
+export async function learnVoice(entityId: string, posts: string[]): Promise<{ tone: string; dos: string; donts: string; notes: string[] }> {
+  const entity = getEntity(entityId);
+  if (!entity) throw new NotFound('Varlık bulunamadı.');
+  const sample = posts.map((post, index) => `<post n="${index + 1}">\n${post.slice(0, 2200)}\n</post>`).join('\n');
+  const result = await generateText(requireText(), {
+    system: VOICE_PROMPT,
+    messages: [{ role: 'user', content: [{ type: 'text', text: `Brand: ${entity.name}${entity.data.industry ? ` (${entity.data.industry})` : ''}\n\n${sample}` }] }],
+    effort: 'medium',
+  });
+  const parsed = looseJson<{ tone?: unknown; dos?: unknown; donts?: unknown; notes?: unknown }>(result.text);
+  if (!parsed || typeof parsed !== 'object') throw new ProviderError('Model marka sesini okunabilir biçimde döndürmedi. Yeniden deneyin.');
+  const lines = (value: unknown) => (Array.isArray(value) ? value.map(String).join('\n') : String(value ?? '')).trim().slice(0, 1200);
+  return {
+    tone: String(parsed.tone ?? '').trim().slice(0, 800),
+    dos: lines(parsed.dos),
+    donts: lines(parsed.donts),
+    notes: (Array.isArray(parsed.notes) ? parsed.notes : []).map((note) => String(note).replace(/\s+/g, ' ').trim()).filter((note) => note.length > 8).slice(0, 4),
+  };
 }

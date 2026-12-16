@@ -1,13 +1,20 @@
-import { ChevronLeft, ChevronRight, Clapperboard, Play, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import type { Asset, Job, SpeechProvider } from '../../shared/types.ts';
+import { useQuery } from '@tanstack/react-query';
+import { ChevronLeft, ChevronRight, Clapperboard, Music, Play, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { Asset, Job, MontageStyle, MusicTrack, SpeechProvider } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
-import { duration } from '../lib/format.ts';
-import { useApp, useVoices } from '../lib/queries.ts';
-import { attempt, useUI } from '../lib/store.ts';
+import { cx, duration } from '../lib/format.ts';
+import { queryClient, useApp, useVoices } from '../lib/queries.ts';
+import { attempt, toast, useUI } from '../lib/store.ts';
 import { Dialog } from '../ui/Dialog.tsx';
-import { Field, Notice, Spinner, Switch } from '../ui/kit.tsx';
+import { Field, Notice, Segmented, Spinner, Switch } from '../ui/kit.tsx';
 import { SizePicker, type SizeValue } from '../ui/SizePicker.tsx';
+
+const STYLES: { value: MontageStyle; label: string; hint: string; still: number }[] = [
+  { value: 'plain', label: 'Sade', hint: 'Görseller üçer saniye kalır; videolar olduğu gibi.', still: 3 },
+  { value: 'fast', label: 'Hızlı kesme', hint: 'Reels ve TikTok için: görseller 1,5 saniye, videolar en çok 4 saniye.', still: 1.5 },
+  { value: 'story', label: 'Hikâye', hint: 'Görseller dörder saniye kalır ve yavaşça yakınlaşır.', still: 4 },
+];
 
 interface MontageDialogProps {
   open: boolean;
@@ -29,7 +36,15 @@ export function MontageDialog({ open, onClose, assets, onStarted }: MontageDialo
   const [provider, setProvider] = useState<SpeechProvider | ''>('');
   const [voice, setVoice] = useState('');
   const [subtitles, setSubtitles] = useState(true);
+  // Konuşmadan altyazı ücretli bir istek: kendiliğinden açılmaz.
+  const [listen, setListen] = useState(false);
   const [outro, setOutro] = useState('');
+  const [style, setStyle] = useState<MontageStyle>('fast');
+  const [hook, setHook] = useState('');
+  const [musicId, setMusicId] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const musicInput = useRef<HTMLInputElement>(null);
+  const music = useQuery({ queryKey: ['music'], enabled: open, queryFn: () => api.get<MusicTrack[]>('/api/music') });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -37,6 +52,8 @@ export function MontageDialog({ open, onClose, assets, onStarted }: MontageDialo
     setClips(assets);
     setTitle('');
     setText('');
+    setHook('');
+    setListen(false);
     setBusy(false);
     // Yalnızca açılışta sıfırlanır.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -56,8 +73,31 @@ export function MontageDialog({ open, onClose, assets, onStarted }: MontageDialo
       return next;
     });
 
-  const seconds = clips.reduce((sum, clip) => sum + (clip.kind === 'video' ? clip.duration ?? 0 : 3), 0) + (outro ? 2.2 : 0);
+  const template = STYLES.find((item) => item.value === style)!;
+  const seconds =
+    clips.reduce((sum, clip) => sum + (clip.kind === 'video' ? Math.min(clip.duration ?? 0, style === 'fast' ? 4 : Infinity) : template.still), 0) + (outro ? 2.2 : 0);
   const spoken = text.trim().length > 0 && !!active;
+  // Seslendirme yoksa altyazı videodaki konuşmadan çıkar (OpenAI anahtarı gerekir).
+  const canSubtitle = spoken || app.app.transcribe;
+
+  const uploadMusic = async (file: File | undefined) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const response = await fetch('/api/music', { method: 'POST', body: form });
+      const body = (await response.json().catch(() => ({}))) as MusicTrack & { error?: string };
+      if (!response.ok) throw new Error(body.error ?? 'Müzik yüklenemedi.');
+      queryClient.setQueryData<MusicTrack[]>(['music'], (list) => [body, ...(list ?? [])]);
+      setMusicId(body.id);
+      toast(`“${body.name}” müzik kitaplığına eklendi.`, 'ok');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Müzik yüklenemedi.', 'error');
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const submit = async () => {
     setBusy(true);
@@ -68,8 +108,11 @@ export function MontageDialog({ open, onClose, assets, onStarted }: MontageDialo
         height: size.height,
         title: title.trim(),
         voiceover: spoken ? { text: text.trim(), provider: active!.provider, voice: voice || undefined } : undefined,
-        subtitles: spoken && subtitles,
+        subtitles: spoken ? subtitles : app.app.transcribe && listen,
         outroBrandId: outro || null,
+        style,
+        hook: hook.trim() || undefined,
+        musicId: musicId || null,
       }),
     );
     setBusy(false);
@@ -85,7 +128,7 @@ export function MontageDialog({ open, onClose, assets, onStarted }: MontageDialo
       onClose={onClose}
       size="lg"
       title="Montaj"
-      description="Klipler soldan sağa sırayla birleştirilir. Görseller üçer saniyelik kare olur; her şey seçtiğiniz boyuta kırpılmadan sığdırılır."
+      description="Klipler soldan sağa sırayla birleştirilir; her şey seçtiğiniz boyuta sığdırılır. Şablon, kliplerin süresini ve hareketini belirler."
       footer={
         <>
           <span className="mr-auto text-[0.84rem] text-ink-3">
@@ -140,12 +183,44 @@ export function MontageDialog({ open, onClose, assets, onStarted }: MontageDialo
           </ol>
         </div>
 
+        <div>
+          <span className="label">Şablon</span>
+          <Segmented<MontageStyle> size="sm" value={style} onChange={setStyle} options={STYLES.map(({ value, label }) => ({ value, label }))} />
+          <p className="hint mt-1.5">{template.hint}</p>
+        </div>
+
         <div className="grid gap-x-6 gap-y-5 md:grid-cols-2">
           <SizePicker value={size} onChange={setSize} pixelsOnly groups={['Sosyal medya', 'Video']} customHint="Video tam bu ölçüde oluşturulur." />
 
           <div className="flex flex-col gap-4">
             <Field label="Ad">
               <input className="input" placeholder="Örn. Kış harmanı tanıtımı" value={title} onChange={(event) => setTitle(event.target.value)} />
+            </Field>
+            <Field label="Açılış yazısı" hint="İlk üç saniyede büyük harflerle görünür; izleyeni durduran cümle.">
+              <input className="input" maxLength={120} placeholder="Örn. Yeni sezon geldi" value={hook} onChange={(event) => setHook(event.target.value)} />
+            </Field>
+            <Field label="Fon müziği" hint="Döngüyle sona kadar sürer; seslendirmenin altında kısılır, sonda yavaşça biter. Lisansı size ait müzik kullanın.">
+              <div className="flex gap-2">
+                <select className="input min-w-0 flex-1" value={musicId} onChange={(event) => setMusicId(event.target.value)}>
+                  <option value="">Müzik yok</option>
+                  {(music.data ?? []).map((track) => (
+                    <option key={track.id} value={track.id}>{track.name} · {duration(track.duration)}</option>
+                  ))}
+                </select>
+                <button type="button" className="btn btn-outline flex-none" disabled={uploading} onClick={() => musicInput.current?.click()}>
+                  {uploading ? <Spinner /> : <Music />} Yükle
+                </button>
+                <input
+                  ref={musicInput}
+                  type="file"
+                  hidden
+                  accept=".mp3,.m4a,.aac,.wav,.ogg,audio/*"
+                  onChange={(event) => {
+                    void uploadMusic(event.target.files?.[0]);
+                    event.target.value = '';
+                  }}
+                />
+              </div>
             </Field>
             <Field label="Kapanış" hint="Sona, markanın logosunu taşıyan kısa bir kare eklenir.">
               <select className="input" value={outro} onChange={(event) => setOutro(event.target.value)}>
@@ -189,11 +264,18 @@ export function MontageDialog({ open, onClose, assets, onStarted }: MontageDialo
                   ))}
                 </select>
               </Field>
-              <label className="flex h-[2.6rem] items-center gap-2.5 text-[0.9rem]">
-                <Switch checked={subtitles} label="Altyazı ekle" onChange={setSubtitles} />
-                Altyazı ekle
-              </label>
             </div>
+          )}
+          <label className={cx('mt-3 flex items-center gap-2.5 text-[0.9rem]', !canSubtitle && 'opacity-60')}>
+            <Switch checked={spoken ? subtitles : canSubtitle && listen} disabled={!canSubtitle} label="Altyazı ekle" onChange={spoken ? setSubtitles : setListen} />
+            {spoken ? 'Altyazı ekle (seslendirme metninden)' : 'Altyazı ekle (videodaki konuşmadan)'}
+          </label>
+          {!spoken && (
+            <p className="hint mt-1">
+              {app.app.transcribe
+                ? 'Seslendirme yoksa videodaki konuşma OpenAI ile yazıya dökülür; ücreti API hesabınıza yazılır.'
+                : 'Videodaki konuşmadan altyazı için OpenAI anahtarı ekleyin; ya da seslendirme metni yazın.'}
+            </p>
           )}
         </div>
       </div>

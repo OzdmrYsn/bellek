@@ -1,3 +1,4 @@
+import { MAX_LINKS, importLinks } from '../web/links.ts';
 import { Router, type Request } from 'express';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -202,6 +203,23 @@ libraryRouter.post('/', needAny('library.edit', 'studio.generate', 'content.edit
   emit({ type: 'asset.changed' });
   for (const a of assets) void triggerIntegrationEvent('asset.created', { assetId: a.id, asset: a });
   res.status(assets.length ? 201 : 400).json({ assets: assets.map((a) => getAsset(a.id)!), errors });
+});
+
+/**
+ * Bağlantıdan ekle: Drive (herkese açık dosya), Dropbox (dosya ya da klasör) ya da doğrudan
+ * görsel/video adresi. Dosyalar indirilip yüklenmiş gibi kütüphaneye girer.
+ */
+libraryRouter.post('/from-links', needAny('library.edit', 'studio.generate', 'content.edit'), async (req, res) => {
+  const raw = (req.body as { links?: unknown })?.links;
+  const links = (Array.isArray(raw) ? raw : String(raw ?? '').split(/\s+/))
+    .map((item) => String(item).trim())
+    .filter((item) => /^https?:\/\//i.test(item));
+  if (!links.length) throw new Invalid('En az bir bağlantı yapıştırın (https:// ile başlayan).');
+  if (links.length > MAX_LINKS) throw new Invalid(`Tek seferde en fazla ${MAX_LINKS} bağlantı eklenebilir.`);
+  const result = await importLinks(links, actorOf(req).id);
+  if (result.assets.length) emit({ type: 'asset.changed' });
+  for (const a of result.assets) void triggerIntegrationEvent('asset.created', { assetId: a.id, asset: a });
+  res.status(result.assets.length ? 201 : 400).json({ assets: result.assets.map((a) => getAsset(a.id)!), failed: result.failed });
 });
 
 // ───────────────────────── Benzer ve yinelenen görseller ─────────────────────────

@@ -2,6 +2,7 @@ import { cleanMuted, isMutable } from '../shared/notificationPrefs.ts';
 import { can, type Permission } from '../shared/permissions.ts';
 import { getPlatform } from '../shared/platforms.ts';
 import { checkReadiness } from '../shared/readiness.ts';
+import { monthKey as reportMonthKey, monthLabel, monthRange } from '../shared/report.ts';
 import type { AppNotification, Job, NotificationKind, NotificationList, PostReview } from '../shared/types.ts';
 import { all, get, newId, now, parseJson, run, type Row } from './db.ts';
 import { describeDevice } from './auth.ts';
@@ -185,6 +186,33 @@ export function notifyComment(postId: string, authorName: string, body: string, 
 }
 
 /** Bir gönderi birine atandığında ona haber verir (kendine atayan bildirim almaz). */
+/** Gönderi ekip onayına gönderildi: onaylayabilen herkese (gönderen hariç). */
+export function notifyApprovalRequest(postId: string, by: { id: string; name: string; email: string }, note: string): void {
+  const post = getPost(postId);
+  if (!post) return;
+  const name = post.title || post.caption.slice(0, 50) || 'Adsız gönderi';
+  notify(recipients('content.approve', by.id), {
+    kind: 'approval',
+    title: `${by.name || by.email} onayınızı istiyor: “${name}”`,
+    body: note.trim() || 'Müşteriye gitmeden önce bir göz atın.',
+    link: `/icerik/${post.id}`,
+  });
+}
+
+/** Ekip onayında karar verildi: onaya gönderene ve sorumluya (karar veren hariç). */
+export function notifyApproval(postId: string, decision: 'approved' | 'changes', by: { id: string; name: string; email: string }, note: string): void {
+  const post = getPost(postId);
+  if (!post) return;
+  const name = post.title || post.caption.slice(0, 50) || 'Adsız gönderi';
+  const targets = [post.approval?.requestedBy, post.assigneeId].filter((id): id is string => !!id && id !== by.id);
+  notify(targets, {
+    kind: 'approval',
+    title: decision === 'approved' ? `${by.name || by.email} onayladı: “${name}”` : `${by.name || by.email} düzeltme istedi: “${name}”`,
+    body: note.trim() || (decision === 'approved' ? 'Gönderi müşteriye gönderilmeye hazır.' : 'Düzeltip yeniden onaya gönderin.'),
+    link: `/icerik/${post.id}`,
+  });
+}
+
 export function notifyAssigned(postId: string, assigneeId: string, byName: string): void {
   const post = getPost(postId);
   if (!post) return;
@@ -406,10 +434,48 @@ export function startDueScheduler(): void {
     } catch (error) {
       console.error('[haftalık özet]', error);
     }
+    try {
+      if (recipients('content.edit').length) announceMonthlyReports();
+    } catch (error) {
+      console.error('[aylık rapor]', error);
+    }
   };
   tick();
   dueTimer = setInterval(tick, DUE_INTERVAL);
   dueTimer.unref();
+}
+
+// ───────────────────────── Aylık rapor ─────────────────────────
+
+const REPORT_KEY = 'report_month';
+
+/**
+ * Ayın ilk denetiminde bir kez: geçen ay yayın yapmış markaların raporu hazır. Tek marka varsa
+ * bildirim doğrudan o raporu açar; birden çoksa Sonuçlar'a götürür, markalar metinde sayılır.
+ * Geçen ay yayın yoksa sessiz geçilir.
+ */
+export function announceMonthlyReports(date = new Date()): number {
+  const month = reportMonthKey(new Date(date.getFullYear(), date.getMonth() - 1, 1));
+  if (readSetting<string | null>(REPORT_KEY, null) === month) return 0;
+  writeSetting(REPORT_KEY, month);
+  const { start, end } = monthRange(month);
+  const rows = all<Row>(
+    `SELECT e.id, e.name, COUNT(*) AS n FROM posts p JOIN entities e ON e.id = p.brand_id
+      WHERE p.deleted_at IS NULL AND e.deleted_at IS NULL AND p.status = 'published'
+        AND COALESCE(p.scheduled_at, p.updated_at) >= ? AND COALESCE(p.scheduled_at, p.updated_at) < ?
+      GROUP BY e.id ORDER BY n DESC, e.name`,
+    start.toISOString(), end.toISOString(),
+  );
+  if (!rows.length) return 0;
+  const names = rows.map((row) => String(row.name));
+  return notify(recipients('content.edit'), {
+    kind: 'report',
+    title: `${monthLabel(month)} raporları hazır`,
+    body: rows.length === 1
+      ? `${names[0]} için geçen ayın yayınları, sonuçları ve bu ayın planı tek sayfada. Yazdırıp ya da PDF olarak müşterinize gönderebilirsiniz.`
+      : `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` ve ${names.length - 5} marka daha` : ''}. Her markanın raporu marka sayfasında, “Müşteriyle paylaş” › “Aylık rapor”da.`,
+    link: rows.length === 1 ? `/hafiza/${rows[0].id}/rapor?ay=${month}` : '/sonuclar',
+  });
 }
 
 // ───────────────────────── Haftalık özet ─────────────────────────

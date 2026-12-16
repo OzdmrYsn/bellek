@@ -1,5 +1,5 @@
 import { getFormat, getPlatform } from './platforms.ts';
-import type { Asset, PlatformId, PostReview, PostStatus } from './types.ts';
+import type { Asset, PlatformId, PostApproval, PostReview, PostStatus } from './types.ts';
 
 /**
  * Yayın öncesi denetim. `block`: platform gönderiyi reddeder ya da yayımlanmaması gerekir
@@ -9,7 +9,7 @@ import type { Asset, PlatformId, PostReview, PostStatus } from './types.ts';
 export type ReadinessLevel = 'ok' | 'warn' | 'block';
 
 /** Maddenin düzeltildiği alan; editör tıklanınca oraya götürür. */
-export type ReadinessTarget = 'caption' | 'hashtags' | 'media' | 'alt' | 'date' | 'review';
+export type ReadinessTarget = 'caption' | 'hashtags' | 'media' | 'alt' | 'date' | 'review' | 'approval';
 
 export interface ReadinessItem {
   id: string;
@@ -27,6 +27,9 @@ export interface ReadinessInput {
   scheduledAt: string | null;
   status: PostStatus;
   review: Pick<PostReview, 'status'> | null;
+  approval?: Pick<PostApproval, 'status'> | null;
+  /** Takım müşteriden önce ekip onayı istiyor (Ayarlar › Genel › İş akışı). */
+  requireApproval?: boolean;
 }
 
 /** Görselsiz paylaşılamayan platformlar. */
@@ -127,6 +130,16 @@ export function checkReadiness(input: ReadinessInput, now = new Date()): Readine
     } else {
       items.push({ id: 'date', level: 'ok', text: 'Yayın tarihi verildi', target: 'date' });
     }
+  }
+
+  if (input.approval?.status === 'changes') {
+    items.push({ id: 'approval', level: 'block', text: 'Ekip düzeltme istedi', target: 'approval' });
+  } else if (input.approval?.status === 'pending') {
+    items.push({ id: 'approval', level: 'warn', text: 'Ekip onayı bekleniyor', target: 'approval' });
+  } else if (input.approval?.status === 'approved') {
+    items.push({ id: 'approval', level: 'ok', text: 'Ekip onayladı', target: 'approval' });
+  } else if (input.requireApproval && input.status !== 'published') {
+    items.push({ id: 'approval', level: 'warn', text: 'Ekip onayına gönderilmedi', target: 'approval' });
   }
 
   if (input.review?.status === 'changes') {

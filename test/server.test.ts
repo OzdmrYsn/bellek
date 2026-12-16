@@ -2,6 +2,7 @@
 // bütçe ve webhook'lar. Her koşu kendi geçici veri klasöründe, deneme sağlayıcısıyla çalışır.
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -11,7 +12,7 @@ import { localStamp } from '../server/postsCsv.ts';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, test } from 'node:test';
 import type {
-  Asset, Campaign, EntityDetail, EntityKitImport, HashtagSet, SearchResult, UnusedReport, CampaignReviewLink, CampaignReviewView, Collection, ConversationDetail, DuplicateReport, PostTemplate, SimilarAsset, Integration, IntegrationDelivery, Job, NotificationList, Post, PostComment, PostReview, PostRevision, SavedPrompt, TeamMember, UsageReport,
+  Asset, Campaign, EntityDetail, EntityKitImport, HashtagSet, SearchResult, UnusedReport, CampaignReviewLink, CampaignReviewView, Collection, ConversationDetail, DuplicateReport, PostTemplate, SimilarAsset, Integration, IntegrationDelivery, Job, NotificationList, Post, PostComment, PostReview, PostRevision, SavedPrompt, TeamMember, UsageReport, VoiceLearning, ClientComment, PortalInfo, PortalView, MusicTrack,
 } from '../shared/types.ts';
 import type { BrandCheck } from '../shared/brandcheck.ts';
 import { detectDelimiter, parseCsv } from '../shared/csv.ts';
@@ -1622,5 +1623,292 @@ describe('bildirim tercihleri', () => {
     await owner.patch(`/api/posts/${loud.id}`, { assigneeId: writer.id });
     assert.equal((await waitFor(() => assignedTo('Sesli atama'), (list) => list.length === 1)).length, 1);
     assert.equal((await assignedTo('Sessiz atama')).length, 0, 'kapalıyken gelmeyen sonradan da gelmez');
+  });
+});
+
+describe('gönderi çevirisi', () => {
+  test('çeviri yerinde döner ya da aynı medyayla yeni taslak olur; kareler ve başlık da çevrilir', async () => {
+    const post = (await owner.post<Post>('/api/posts', { title: 'Lansman', caption: 'Yeni sezon geldi.', hashtags: ['#yenisezon'] })).data;
+    await owner.patch(`/api/posts/${post.id}`, { data: { headline: 'Yeni sezon', slides: [{ headline: 'Bir', body: 'x' }, { headline: 'İki', body: 'y' }] } });
+
+    // Yerinde: çeviri döner, sunucudaki gönderi değişmez (düzenleyici uygular).
+    const inPlace = await owner.post<{ translation: { title: string; caption: string; hashtags: string[]; headline?: string; slides?: { headline: string }[] } }>(
+      `/api/posts/${post.id}/translate`, { language: 'en', draft: { caption: 'Taslak metin.' } },
+    );
+    assert.equal(inPlace.status, 200, JSON.stringify(inPlace.data));
+    assert.equal(inPlace.data.translation.caption, '[English] Taslak metin.', 'kaydedilmemiş taslak çevrilir');
+    assert.deepEqual(inPlace.data.translation.hashtags, ['#translated', '#deneme']);
+    assert.equal(inPlace.data.translation.headline, '[English] headline');
+    assert.deepEqual(inPlace.data.translation.slides?.map((slide) => slide.headline), ['[English] Bir', '[English] İki']);
+    assert.equal((await owner.get<Post>(`/api/posts/${post.id}`)).data.caption, 'Yeni sezon geldi.');
+
+    // Kopya: aynı medya ve markayla yeni taslak.
+    const copy = await owner.post<{ post: Post }>(`/api/posts/${post.id}/translate`, { language: 'de', copy: true });
+    assert.equal(copy.status, 201, JSON.stringify(copy.data));
+    assert.notEqual(copy.data.post.id, post.id);
+    assert.equal(copy.data.post.title, 'Lansman · Almanca');
+    assert.equal(copy.data.post.caption, '[German] Yeni sezon geldi.');
+    assert.equal(copy.data.post.status, 'draft');
+    assert.equal(copy.data.post.data.slides?.length, 2);
+
+    assert.equal((await owner.post(`/api/posts/${post.id}/translate`, { language: 'xx' })).status, 400);
+    const empty = (await owner.post<Post>('/api/posts', { title: 'Boş' })).data;
+    assert.equal((await owner.post(`/api/posts/${empty.id}/translate`, { language: 'en' })).status, 400);
+    // Üretim yetkisi olmayan çeviremez.
+    const writer = await member('cevirmen@ornek.test', ['content.edit']);
+    assert.equal((await writer.client.post(`/api/posts/${post.id}/translate`, { language: 'en' })).status, 403);
+  });
+});
+
+describe('ekip onayı', () => {
+  test('onaya gönderilir, düzeltme istenir, onaylanır; onaydan sonra değişirse yeniden bekler; ayar açıkken müşteri bağlantısı kilitli', async () => {
+    const writer = await member('onay-yazari@ornek.test', ['content.edit']);
+    const approvals = async (client: Client) =>
+      (await client.get<NotificationList>('/api/notifications')).data.items.filter((n) => n.kind === 'approval');
+    const ownerBefore = (await approvals(owner)).length;
+    const post = (await writer.client.post<Post>('/api/posts', { title: 'Onaylık', caption: 'İlk metin.' })).data;
+
+    // Gönderen onaya yollar; onaylayabilenlere (sahip) haber gider.
+    const requested = await writer.client.post<Post>(`/api/posts/${post.id}/approval`, { note: 'Cuma çıkacak' });
+    assert.equal(requested.status, 200, JSON.stringify(requested.data));
+    assert.equal(requested.data.approval?.status, 'pending');
+    assert.equal(requested.data.approval?.note, 'Cuma çıkacak');
+    const notice = await waitFor(() => approvals(owner), (list) => list.length === ownerBefore + 1);
+    assert.match(notice[0].title, /onayınızı istiyor: “Onaylık”/);
+
+    // Onaylama yetkisi olmayan karar veremez; düzeltmede not zorunlu.
+    assert.equal((await writer.client.post(`/api/posts/${post.id}/approval/decision`, { decision: 'approved' })).status, 403);
+    assert.equal((await owner.post(`/api/posts/${post.id}/approval/decision`, { decision: 'changes' })).status, 400);
+    const changes = await owner.post<Post>(`/api/posts/${post.id}/approval/decision`, { decision: 'changes', note: 'Başlığı kısalt' });
+    assert.equal(changes.data.approval?.status, 'changes');
+    assert.equal(changes.data.approval?.requestedBy, writer.id, 'isteyen korunur');
+    const toWriter = await waitFor(() => approvals(writer.client), (list) => list.length >= 1);
+    assert.match(toWriter[0].title, /düzeltme istedi/);
+
+    await writer.client.post(`/api/posts/${post.id}/approval`, {});
+    const approved = await owner.post<Post>(`/api/posts/${post.id}/approval/decision`, { decision: 'approved' });
+    assert.equal(approved.data.approval?.status, 'approved');
+
+    // Onaylamayan biri müşterinin göreceği metni değiştirirse onay yeniden bekler; notlar bozmaz.
+    await writer.client.patch(`/api/posts/${post.id}`, { notes: 'iç not' });
+    assert.equal((await owner.get<Post>(`/api/posts/${post.id}`)).data.approval?.status, 'approved');
+    await writer.client.patch(`/api/posts/${post.id}`, { caption: 'Değişen metin.' });
+    const reopened = (await owner.get<Post>(`/api/posts/${post.id}`)).data.approval;
+    assert.equal(reopened?.status, 'pending');
+    assert.equal(reopened?.reopened, true);
+    // Onaylayanın kendi düzeltmesi onayı bozmaz.
+    await owner.post(`/api/posts/${post.id}/approval/decision`, { decision: 'approved' });
+    await owner.patch(`/api/posts/${post.id}`, { caption: 'Sahibin düzeltmesi.' });
+    assert.equal((await owner.get<Post>(`/api/posts/${post.id}`)).data.approval?.status, 'approved');
+
+    // Ayar açıkken müşteri bağlantısı ekip onayından sonra açılır.
+    assert.equal((await owner.patch('/api/settings', { workflow: { internalApproval: true } })).status, 200);
+    try {
+      const fresh = (await writer.client.post<Post>('/api/posts', { title: 'Onaysız', caption: 'x' })).data;
+      const locked = await writer.client.post<{ error: string }>(`/api/posts/${fresh.id}/review`);
+      assert.equal(locked.status, 400);
+      assert.match(locked.data.error, /ekip onayı/);
+      const opened = await writer.client.post(`/api/posts/${post.id}/review`);
+      assert.equal(opened.status, 201, JSON.stringify(opened.data));
+
+      // Toplu onay: yalnızca onaylayabilen; ardından müşteri bağlantısı açılır.
+      assert.equal((await writer.client.post('/api/posts/bulk', { ids: [fresh.id], action: 'approve' })).status, 403);
+      assert.equal((await owner.post('/api/posts/bulk', { ids: [fresh.id], action: 'approve' })).status, 200);
+      assert.equal((await owner.get<Post>(`/api/posts/${fresh.id}`)).data.approval?.status, 'approved');
+      const afterBulk = await writer.client.post(`/api/posts/${fresh.id}/review`);
+      assert.equal(afterBulk.status, 201, JSON.stringify(afterBulk.data));
+    } finally {
+      await owner.patch('/api/settings', { workflow: { internalApproval: false } });
+    }
+
+    // Geri çekme.
+    assert.equal((await writer.client.del<Post>(`/api/posts/${post.id}/approval`)).data.approval, null);
+  });
+});
+
+describe('marka sesini geçmiş gönderilerden öğrenme', () => {
+  test('Instagram dosyası, yapıştırılan metin ve Bellek gönderileri birlikte incelenir; hiçbir şey kendiliğinden kaydedilmez', async () => {
+    const brand = (await owner.post<{ id: string }>('/api/entities', { type: 'brand', name: 'Ses Kahve' })).data;
+    const exportFile = JSON.stringify([
+      { media: [{ title: 'GÃ¼naydÄ±n! Yeni Ã§ekirdekler geldi #seskahve #kahve' }] },
+      { media: [{ title: 'Hafta sonu tadım günü, bekleriz #seskahve' }] },
+    ]);
+    const form = new FormData();
+    form.append('file', new Blob([exportFile], { type: 'application/json' }), 'posts_1.json');
+    form.append('text', 'Bayramınız kutlu olsun, cumartesi açığız #seskahve');
+    form.append('bellek', '1');
+    const learned = await owner.upload<VoiceLearning>(`/api/entities/${brand.id}/voice`, form);
+    assert.equal(learned.status, 200, JSON.stringify(learned.data));
+    assert.equal(learned.data.postCount, 3);
+    assert.deepEqual(learned.data.hashtags, [{ tag: '#seskahve', count: 3 }]);
+    assert.match(learned.data.tone, /samimi/);
+    assert.match(learned.data.donts, /Ünlem yığma\nİndirim dili kullanma/);
+    assert.equal(learned.data.dos.split('\n').length, 3, 'dizi gelse de satırlara çevrilir');
+    assert.equal((await owner.get<{ data: { tone?: string } }>(`/api/entities/${brand.id}`)).data.data.tone, undefined, 'kendiliğinden kaydedilmez');
+
+    // Yetersiz gönderi ve yanlış dosya açık bir hatayla geri çevrilir.
+    const thin = new FormData();
+    thin.append('text', 'Yalnızca tek bir gönderi metni burada.');
+    assert.equal((await owner.upload(`/api/entities/${brand.id}/voice`, thin)).status, 400);
+    const wrong = new FormData();
+    wrong.append('file', new Blob(['{"profile":{"name":"x"}}'], { type: 'application/json' }), 'profile.json');
+    const wrongResult = await owner.upload<{ error: string }>(`/api/entities/${brand.id}/voice`, wrong);
+    assert.equal(wrongResult.status, 400);
+    assert.match(wrongResult.data.error, /posts_1\.json/);
+    // Yalnızca markalar.
+    const person = (await owner.post<{ id: string }>('/api/entities', { type: 'person', name: 'Ses Kişi' })).data;
+    assert.equal((await owner.upload(`/api/entities/${person.id}/voice`, form)).status, 400);
+  });
+});
+
+describe('müşteri portalı', () => {
+  test('yalnızca markanın paylaşılan gönderileri; karar, yazışma, şifre, bağlantı yenileme ve ekip onayı', async () => {
+    const { default: sharp } = await import('sharp');
+    const image = new Blob([new Uint8Array(await sharp({ create: { width: 40, height: 40, channels: 3, background: '#a33' } }).png().toBuffer())], { type: 'image/png' });
+    const form = new FormData();
+    form.append('files', image, 'kare.png');
+    const asset = (await owner.upload<{ assets: Asset[] }>('/api/assets', form)).data.assets[0];
+
+    const brand = (await owner.post<{ id: string }>('/api/entities', { type: 'brand', name: 'Portal Kahve' })).data;
+    const other = (await owner.post<{ id: string }>('/api/entities', { type: 'brand', name: 'Başka Marka' })).data;
+    const soon = new Date(Date.now() + 3 * 86400000).toISOString();
+    const planned = (await owner.post<Post>('/api/posts', { title: 'Planlı', caption: 'Yakında', brandId: brand.id, scheduledAt: soon, assetIds: [asset.id] })).data;
+    const draft = (await owner.post<Post>('/api/posts', { title: 'Taslak', caption: 'Gizli', brandId: brand.id })).data;
+    const published = (await owner.post<Post>('/api/posts', { title: 'Yayında', caption: 'Çıktı', brandId: brand.id, scheduledAt: new Date(Date.now() - 86400000).toISOString(), status: 'published' })).data;
+    await owner.post('/api/posts', { title: 'Başkasının', caption: 'x', brandId: other.id, scheduledAt: soon });
+
+    const viewer = await member('portal-izleyici@ornek.test', []);
+    assert.equal((await viewer.client.post(`/api/portals/${brand.id}`)).status, 403);
+    const opened = await owner.post<PortalInfo>(`/api/portals/${brand.id}`);
+    assert.equal(opened.status, 201, JSON.stringify(opened.data));
+    let token = opened.data.token;
+    const visitor = new Client(server.base);
+    const view = async () => visitor.get<PortalView>(`/api/portal/${token}`);
+
+    const first = await view();
+    assert.equal(first.status, 200, JSON.stringify(first.data));
+    assert.equal(first.data.brand.name, 'Portal Kahve');
+    assert.deepEqual(first.data.posts.map((post) => post.title).sort(), ['Planlı', 'Yayında'], 'taslak ve başka markanın gönderisi görünmez');
+    assert.ok(!JSON.stringify(first.data).includes(draft.id));
+    const media = first.data.posts.find((post) => post.id === planned.id)!.media[0].url;
+    assert.equal((await visitor.get(media)).status, 200);
+    assert.equal((await visitor.get(`/api/portal/${token}/media/${planned.id}/as_yok`)).status, 404);
+
+    // Karar: gönderinin yeni onay kaydı olur, ekip görür; yayınlanmış gönderiye karar verilmez.
+    const decided = await visitor.post<PortalView>(`/api/portal/${token}/posts/${planned.id}/karar`, { status: 'approved', reviewer: 'Müşteri Ayşe' });
+    assert.equal(decided.status, 200, JSON.stringify(decided.data));
+    assert.equal((await owner.get<Post>(`/api/posts/${planned.id}`)).data.review?.status, 'approved');
+    assert.equal((await visitor.post(`/api/portal/${token}/posts/${published.id}/karar`, { status: 'approved' })).status, 400);
+    assert.equal((await visitor.post(`/api/portal/${token}/posts/${draft.id}/karar`, { status: 'approved' })).status, 404);
+
+    // Yazışma: müşteri adını yazar; ekip görür ve yanıtlar, yanıt portalda görünür.
+    assert.equal((await visitor.post(`/api/portal/${token}/posts/${planned.id}/yorum`, { body: 'Renk biraz koyu mu?' })).status, 400);
+    assert.equal((await visitor.post(`/api/portal/${token}/posts/${planned.id}/yorum`, { name: 'Ayşe', body: 'Renk biraz koyu mu?' })).status, 201);
+    const thread = await owner.get<ClientComment[]>(`/api/posts/${planned.id}/client-comments`);
+    assert.deepEqual(thread.data.map((comment) => [comment.authorName, comment.fromTeam]), [['Ayşe', false]]);
+    await owner.post(`/api/posts/${planned.id}/client-comments`, { body: 'Açacağız, teşekkürler.' });
+    const replied = (await view()).data.posts.find((post) => post.id === planned.id)!.comments;
+    assert.equal(replied.at(-1)?.fromTeam, true);
+    assert.equal(replied.at(-1)?.body, 'Açacağız, teşekkürler.');
+
+    // Şifre: şifresiz giriş kapanır; doğru şifreyle oturum açılır, görseller de o oturumla gelir.
+    assert.equal((await owner.patch(`/api/portals/${brand.id}`, { password: 'kısa' })).status, 400);
+    assert.equal((await owner.patch<PortalInfo>(`/api/portals/${brand.id}`, { password: 'portal-sifre' })).data.hasPassword, true);
+    assert.equal((await view()).status, 401);
+    assert.equal((await visitor.post(`/api/portal/${token}/giris`, { password: 'yanlis-sifre' })).status, 400);
+    assert.equal((await visitor.post(`/api/portal/${token}/giris`, { password: 'portal-sifre' })).status, 200);
+    assert.equal((await view()).status, 200);
+    assert.equal((await visitor.get(media)).status, 200);
+
+    // Bağlantı yenilenince eski bağlantı açılmaz.
+    const rotated = await owner.patch<PortalInfo>(`/api/portals/${brand.id}`, { rotate: true });
+    assert.notEqual(rotated.data.token, token);
+    assert.equal((await view()).status, 404);
+    token = rotated.data.token;
+    await owner.patch(`/api/portals/${brand.id}`, { password: null });
+    assert.equal((await view()).status, 200);
+
+    // Ekip onayı açıkken yayınlanmamış gönderi ancak ekip onayından sonra görünür.
+    assert.equal((await owner.patch('/api/settings', { workflow: { internalApproval: true } })).status, 200);
+    try {
+      assert.deepEqual((await view()).data.posts.map((post) => post.title), ['Yayında']);
+      await owner.post(`/api/posts/${planned.id}/approval/decision`, { decision: 'approved' });
+      assert.deepEqual((await view()).data.posts.map((post) => post.title).sort(), ['Planlı', 'Yayında']);
+    } finally {
+      await owner.patch('/api/settings', { workflow: { internalApproval: false } });
+    }
+
+    // Kapatılınca bağlantı çalışmaz.
+    assert.equal((await owner.del(`/api/portals/${brand.id}`)).status, 200);
+    assert.equal((await view()).status, 404);
+  });
+});
+
+describe('kısa video', () => {
+  const hasFfmpeg = (() => {
+    try {
+      return execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }), true;
+    } catch {
+      return false;
+    }
+  })();
+
+  test('müzik kitaplığı, hikâye şablonu, açılış yazısı, konuşmadan altyazı ve fon müziğiyle montaj', { skip: !hasFfmpeg && 'ffmpeg kurulu değil' }, async () => {
+    const { default: sharp } = await import('sharp');
+    const form = new FormData();
+    for (const color of ['#c63', '#36c']) {
+      form.append('files', new Blob([new Uint8Array(await sharp({ create: { width: 300, height: 400, channels: 3, background: color } }).png().toBuffer())], { type: 'image/png' }), `${color}.png`);
+    }
+    const assets = (await owner.upload<{ assets: Asset[] }>('/api/assets', form)).data.assets;
+
+    // Müzik: üç saniyelik bir ton; montaj daha uzun olduğu için döngüyle sürmeli.
+    const tone = path.join(server.dataDir, 'ton.mp3');
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-y', tone]);
+    const musicForm = new FormData();
+    musicForm.append('file', new Blob([new Uint8Array(fs.readFileSync(tone))], { type: 'audio/mpeg' }), 'Sabah_ezgisi.mp3');
+    const track = await owner.upload<MusicTrack>('/api/music', musicForm);
+    assert.equal(track.status, 201, JSON.stringify(track.data));
+    assert.equal(track.data.name, 'Sabah ezgisi');
+    assert.ok(track.data.duration > 2.5);
+    const wrong = new FormData();
+    wrong.append('file', new Blob(['merhaba'], { type: 'text/plain' }), 'not.txt');
+    assert.equal((await owner.upload('/api/music', wrong)).status, 400);
+    assert.equal((await owner.get<MusicTrack[]>('/api/music')).data.length, 1);
+
+    const job = await owner.post<Job>('/api/generate/montage', {
+      assetIds: assets.map((asset) => asset.id), width: 360, height: 640,
+      style: 'story', hook: 'Yeni sezon geldi', subtitles: true, musicId: track.data.id,
+    });
+    assert.equal(job.status, 201, JSON.stringify(job.data));
+    assert.equal(job.data.input.montage?.style, 'story');
+    const done = await settled(owner, job.data.id);
+    assert.equal(done.status, 'succeeded', done.error ?? '');
+    const video = (await owner.get<Asset>(`/api/assets/${done.assetIds[0]}`)).data;
+    assert.equal(video.kind, 'video');
+    assert.equal(video.width, 360);
+    assert.equal(video.height, 640);
+    assert.ok(video.duration && video.duration > 7.5 && video.duration < 8.6, `hikâye şablonunda iki görsel × 4 sn; süre ${video.duration}`);
+
+    // Kaldırılan müzik yeni montajda kullanılamaz.
+    assert.equal((await owner.del(`/api/music/${track.data.id}`)).status, 200);
+    assert.equal((await owner.post('/api/generate/montage', { assetIds: [assets[0].id], musicId: track.data.id })).status, 422);
+  });
+});
+
+describe('bağlantıdan ekle', () => {
+  test('yerel ağ adresleri indirilmez; geçersiz ve fazla bağlantı reddedilir', async () => {
+    const local = await owner.post<{ assets: Asset[]; failed: { link: string; error: string }[] }>('/api/assets/from-links', {
+      links: [`${server.base}/api/auth`, 'http://192.168.1.10/gorsel.png', 'https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOp'],
+    });
+    assert.equal(local.status, 400);
+    assert.equal(local.data.assets.length, 0);
+    assert.equal(local.data.failed.length, 3);
+    assert.match(local.data.failed[0].error, /[Yy]erel/);
+    assert.match(local.data.failed[1].error, /[Yy]erel ağ/);
+    assert.match(local.data.failed[2].error, /klasörleri/);
+    assert.equal((await owner.post('/api/assets/from-links', { links: ['yalnızca metin'] })).status, 400);
+    assert.equal((await owner.post('/api/assets/from-links', { links: Array.from({ length: 11 }, (_, i) => `https://ornek.test/${i}.png`) })).status, 400);
+    const viewer = await member('baglanti-izleyici@ornek.test', []);
+    assert.equal((await viewer.client.post('/api/assets/from-links', { links: ['https://ornek.test/a.png'] })).status, 403);
   });
 });

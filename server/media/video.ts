@@ -6,9 +6,10 @@ import type { MontageSpec } from '../../shared/types.ts';
 import { paths } from '../config.ts';
 import { ProviderError, type Media } from '../providers/types.ts';
 import { entityAssets, getEntity } from '../repo/entities.ts';
+import { musicFile as musicPath } from '../repo/music.ts';
 import { FFMPEG, FFPROBE, assetFilePath, getAssetRow } from '../storage.ts';
-import { outroFrame, subtitleFrame } from './image.ts';
-import { synthesize } from './speech.ts';
+import { hookFrame, outroFrame, subtitleFrame } from './image.ts';
+import { synthesize, transcribe } from './speech.ts';
 
 const NEEDS_FFMPEG = 'Bu işlem için ffmpeg gerekli. Terminalde "brew install ffmpeg" ile kurabilirsiniz.';
 
@@ -133,6 +134,15 @@ export function subtitleCues(text: string, duration: number, maxChars: number): 
   });
 }
 
+/** Şablona göre bir görselin ekranda kalma süresi (saniye). */
+const STILL_SECONDS: Record<NonNullable<MontageSpec['style']>, number> = { plain: 3, fast: 1.5, story: 4 };
+const HOOK_SECONDS = 2.8;
+
+/** Görseli yavaşça yakınlaştırır (Ken Burns). Önce iki katına büyütülür ki hareket titremesin. */
+const kenBurns = (width: number, height: number, seconds: number) =>
+  `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=increase,crop=${width * 2}:${height * 2},` +
+  `zoompan=z='min(zoom+0.0009,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${Math.round(seconds * 30)}:s=${width}x${height}:fps=30,setsar=1,format=yuv420p`;
+
 /** Klipleri sırayla birleştirir; istenirse seslendirme, altyazı ve logolu kapanış ekler. */
 export async function buildMontage(spec: MontageSpec, onStage: (stage: string) => void, signal?: AbortSignal): Promise<Media> {
   if (!FFMPEG || !FFPROBE) throw new ProviderError(NEEDS_FFMPEG);
@@ -145,7 +155,11 @@ export async function buildMontage(spec: MontageSpec, onStage: (stage: string) =
   };
 
   try {
-    // 1) Her klibi aynı ölçü, kare hızı ve ses düzenine getir.
+    // 1) Her klibi aynı ölçü, kare hızı ve ses düzenine getir. Şablon görsellerin süresini,
+    // hızlı kesmede videoların uzunluğunu, hikâyede görsellerin yavaş yakınlaşmasını belirler.
+    const style = spec.style ?? 'plain';
+    const still = String(STILL_SECONDS[style]);
+    const trim = style === 'fast' ? ['-t', '4'] : [];
     const clips: string[] = [];
     for (const [index, assetId] of spec.assetIds.entries()) {
       const row = getAssetRow(assetId);
@@ -153,12 +167,14 @@ export async function buildMontage(spec: MontageSpec, onStage: (stage: string) =
       onStage(`Klipler hazırlanıyor (${index + 1}/${spec.assetIds.length})`);
       const source = assetFilePath(row);
       const clip = keep(tmp('mp4'));
-      if (row.kind === 'image') {
-        await ffmpeg(['-loop', '1', '-t', '3', '-i', source, ...SILENCE, '-t', '3', '-vf', fitFilter(width, height), '-map', '0:v', '-map', '1:a', '-shortest', ...ENCODE, clip], signal);
+      if (row.kind === 'image' && style === 'story') {
+        await ffmpeg(['-i', source, ...SILENCE, '-t', still, '-vf', kenBurns(width, height, Number(still)), '-map', '0:v', '-map', '1:a', '-shortest', ...ENCODE, clip], signal);
+      } else if (row.kind === 'image') {
+        await ffmpeg(['-loop', '1', '-t', still, '-i', source, ...SILENCE, '-t', still, '-vf', fitFilter(width, height), '-map', '0:v', '-map', '1:a', '-shortest', ...ENCODE, clip], signal);
       } else if ((await probe(source)).audio) {
-        await ffmpeg(['-i', source, '-vf', fitFilter(width, height), ...ENCODE, clip], signal);
+        await ffmpeg(['-i', source, '-vf', fitFilter(width, height), ...trim, ...ENCODE, clip], signal);
       } else {
-        await ffmpeg(['-i', source, ...SILENCE, '-vf', fitFilter(width, height), '-map', '0:v', '-map', '1:a', '-shortest', ...ENCODE, clip], signal);
+        await ffmpeg(['-i', source, ...SILENCE, '-vf', fitFilter(width, height), '-map', '0:v', '-map', '1:a', '-shortest', ...trim, ...ENCODE, clip], signal);
       }
       clips.push(clip);
     }
@@ -188,34 +204,74 @@ export async function buildMontage(spec: MontageSpec, onStage: (stage: string) =
     await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', joined], signal);
 
     const voiceText = spec.voiceover?.text.trim();
-    if (!voiceText) return { data: await fsp.readFile(joined), mime: 'video/mp4' };
+    const hook = spec.hook?.trim();
+    const music = spec.musicId ? musicPath(spec.musicId) : null;
+    if (!voiceText && !hook && !music && !spec.subtitles) return { data: await fsp.readFile(joined), mime: 'video/mp4' };
 
-    // 4) Seslendirme ve altyazı.
-    onStage('Seslendiriliyor');
-    const voice = keep(await synthesize(spec.voiceover!.provider, voiceText, spec.voiceover!.voice, signal));
-    const voiceDuration = (await probe(voice)).duration;
+    // 4) Üst katmanlar ve ses: açılış yazısı, altyazı, seslendirme, fon müziği.
     const videoDuration = (await probe(joined)).duration;
-    const total = Math.max(videoDuration, voiceDuration + 0.5);
+    const inputs = ['-i', joined];
+    let next = 1;
+    let voiceIndex = -1;
+    let voiceDuration = 0;
+    if (voiceText) {
+      onStage('Seslendiriliyor');
+      const voice = keep(await synthesize(spec.voiceover!.provider, voiceText, spec.voiceover!.voice, signal));
+      voiceDuration = (await probe(voice)).duration;
+      inputs.push('-i', voice);
+      voiceIndex = next++;
+    }
+    const total = voiceIndex >= 0 ? Math.max(videoDuration, voiceDuration + 0.5) : videoDuration;
     const extend = Math.max(0, total - videoDuration);
-
-    const inputs = ['-i', joined, '-i', voice];
     const filters: string[] = [`[0:v]tpad=stop_mode=clone:stop_duration=${extend.toFixed(2)}[v0]`];
     let last = 'v0';
-    if (spec.subtitles) {
-      onStage('Altyazı hazırlanıyor');
-      const maxChars = Math.max(14, Math.floor((width * 0.84) / (Math.min(width, height) * 0.048 * 0.56)));
-      const cues = subtitleCues(voiceText, voiceDuration, maxChars).slice(0, 60);
-      for (const [index, cue] of cues.entries()) {
-        const frame = keep(tmp('png'));
-        await fsp.writeFile(frame, await subtitleFrame(cue.lines, width, height));
-        inputs.push('-i', frame);
-        const next = `v${index + 1}`;
-        filters.push(`[${last}][${index + 2}:v]overlay=0:0:enable='between(t,${cue.start.toFixed(2)},${cue.end.toFixed(2)})'[${next}]`);
-        last = next;
-      }
+    const overlay = async (png: Buffer, start: number, end: number) => {
+      const frame = keep(tmp('png'));
+      await fsp.writeFile(frame, png);
+      inputs.push('-i', frame);
+      const index = next++;
+      filters.push(`[${last}][${index}:v]overlay=0:0:enable='between(t,${start.toFixed(2)},${end.toFixed(2)})'[v${index}]`);
+      last = `v${index}`;
+    };
+
+    if (hook) {
+      onStage('Açılış yazısı hazırlanıyor');
+      await overlay(await hookFrame(hook, width, height), 0, Math.min(HOOK_SECONDS, total));
     }
-    // Özgün ses kısılır, anlatım üstüne biner.
-    filters.push(`[0:a]volume=0.22,apad[a0]`, `[1:a]apad[a1]`, `[a0][a1]amix=inputs=2:duration=longest:normalize=0[a]`);
+    if (spec.subtitles) {
+      const maxChars = Math.max(14, Math.floor((width * 0.84) / (Math.min(width, height) * 0.048 * 0.56)));
+      let cues: { lines: string[]; start: number; end: number }[];
+      if (voiceText) {
+        onStage('Altyazı hazırlanıyor');
+        cues = subtitleCues(voiceText, voiceDuration, maxChars);
+      } else {
+        // Seslendirme yoksa altyazı videodaki konuşmadan çıkar.
+        onStage('Konuşma yazıya dökülüyor');
+        const segments = await transcribe(joined, signal);
+        cues = segments.flatMap((segment) =>
+          subtitleCues(segment.text, segment.end - segment.start, maxChars).map((cue) => ({ ...cue, start: cue.start + segment.start, end: cue.end + segment.start })),
+        );
+      }
+      for (const cue of cues.slice(0, 80)) await overlay(await subtitleFrame(cue.lines, width, height), cue.start, cue.end);
+    }
+
+    // Ses: anlatım varsa kliplerin sesi kısılır; müzik döngüyle sona kadar sürer, anlatımın
+    // altında iyice kısılır, başta yumuşakça girer, sonda yavaşça biter.
+    const mix: string[] = [];
+    filters.push(`[0:a]volume=${voiceIndex >= 0 ? 0.22 : music ? 0.85 : 1},apad[a0]`);
+    mix.push('[a0]');
+    if (voiceIndex >= 0) {
+      filters.push(`[${voiceIndex}:a]apad[a1]`);
+      mix.push('[a1]');
+    }
+    if (music) {
+      inputs.push('-stream_loop', '-1', '-i', music);
+      const index = next++;
+      const fadeOut = Math.max(0, total - 1.5);
+      filters.push(`[${index}:a]aresample=44100,volume=${voiceIndex >= 0 ? 0.12 : 0.32},afade=t=in:d=0.6,afade=t=out:st=${fadeOut.toFixed(2)}:d=1.5[am]`);
+      mix.push('[am]');
+    }
+    filters.push(`${mix.join('')}amix=inputs=${mix.length}:duration=longest:normalize=0[a]`);
 
     onStage('Video oluşturuluyor');
     const output = keep(tmp('mp4'));

@@ -29,6 +29,65 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-16-gunluk-kullanim',
+    date: '2026-12-16',
+    title: 'Günlük kullanım için yeni özellikler',
+    summary: 'Bellek’i ajans işinde her gün kullanmak için eklenenler. Hepsi bu bilgisayarda çalışır; e-postayla gönderme ve telefona bildirim gibi her zaman açık bir sunucu isteyen parçalar, Bellek bir sunucuya taşındığında açılacak şekilde hazırlandı.',
+    items: [
+      {
+        kind: 'new',
+        title: 'Başka dile çevir',
+        body: 'Gönderi düzenleyicisinde “⋯” › “Başka dile çevir…”. İngilizce, Almanca, Fransızca, İspanyolca, İtalyanca, Arapça, Rusça, Felemenkçe ya da Türkçe seçin. Metin, etiketler, başlık ve varsa görsel üstü başlıklarla kaydırmalı kareler çevrilir; markanın tonu, emojiler, adlar ve fiyatlar korunur. Çeviri aynı medya, marka ve kampanyayla yeni bir taslak olarak açılır (her dil ayrı gönderi) ya da isterseniz bu gönderinin yerine yazılır; o zaman eski metin sürüm geçmişinde kalır, “Geri al” ile de dönebilirsiniz.',
+        link: '/icerik',
+      },
+      {
+        kind: 'new',
+        title: 'Ekip onayı (müşteriden önce)',
+        body: 'Gönderi düzenleyicisinde müşteri onayının üstünde yeni “Ekip onayı” bölümü. “Onaya gönder” ile gönderiyi (isterseniz bir notla) takımdan onaylama yetkisi olanlara yollarsınız; onlara bildirim gider. Onaylayan “Onayla” der ya da “Düzeltme iste” ile neyin değişmesi gerektiğini yazar; karar size bildirim olarak döner. Onaylandıktan sonra müşterinin göreceği metin ya da medya değişirse onay yeniden beklemeye düşer (onaylayanın kendi düzeltmesi bozmaz). İçerik listesinde onay durumu görünür, onaylayanlar için “Onayımı bekleyen” süzgeci ve seçili gönderileri toplu “Onayla” var. Ayarlar › Genel › İş akışı’ndaki “Müşteriden önce ekip onayı” açıksa müşteri onay bağlantısı ancak ekip onayından sonra açılır. Yeni yetki: “İçerik onaylayabilir”; Yönetici rolündekilere kendiliğinden verildi.',
+        link: '/icerik',
+      },
+      {
+        kind: 'new',
+        title: 'Marka sesini geçmiş gönderilerden öğren',
+        body: 'Hafıza’da bir markayı açın, marka kitindeki “Geçmiş gönderilerden öğren”e basın. Instagram’ın “Bilgilerini indir” dosyasını (posts_1.json), LinkedIn’in Shares.csv’sini ya da metin sütunu olan herhangi bir tabloyu seçin, gönderileri yapıştırın ya da Bellek’te yayınlanmış gönderileri katın. Bellek ses tonunu, “her zaman” ve “asla” kurallarını, emoji alışkanlığını, ortalama uzunluğu ve sık kullanılan etiketleri çıkarır. Hiçbir şey kendiliğinden değişmez: önerilerden seçtikleriniz uygulanır; kurallar ve etiketler var olanlara eklenir, notlar hafızaya yazılır. Instagram dosyalarındaki bozuk Türkçe karakterler kendiliğinden düzeltilir.',
+        link: '/hafiza?sekme=brand',
+      },
+      {
+        kind: 'new',
+        title: 'Aylık müşteri raporu',
+        body: 'Bir markanın sayfasında “Müşteriyle paylaş” › “Aylık rapor” (ya da Sonuçlar’da marka seçiliyken): o ay yayınlanan gönderiler, toplam erişim ve etkileşim, geçen aya göre değişim, en iyi üç gönderi görselleriyle, platformlara göre döküm, müşteri onayları ve gelecek ayın planı tek, beyaz, yazdırılabilir bir sayfada. Ay seçilebilir; “Yazdır ya da PDF kaydet” ile müşterinize gönderirsiniz. Değerlendirmenizi “Notlar”a yazın, rapora basılır. Ayın ilk günü, geçen ay yayın yapmış markaların raporlarının hazır olduğu bildirilir. Rapor otomatik e-postayla gitmiyor; bu, Bellek bir sunucuya taşındığında açılacak.',
+        link: '/sonuclar',
+      },
+      {
+        kind: 'new',
+        title: 'Uygulama olarak yükle, telefondan fotoğraf çek',
+        body: 'Bellek artık kendi simgesiyle, kendi penceresinde açılan bir uygulama olarak yüklenebilir: Chrome ya da Edge’de adres çubuğundaki yükle simgesi ya da Ayarlar › Genel › “Uygulama olarak yükle”; Safari’de Paylaş › “Dock’a Ekle”. Uygulama simgesine sağ tıklayınca İçerik, Takvim ve Kütüphane’ye kısayollar çıkar. Telefonda Kütüphane’nin sağ altındaki kamera düğmesi doğrudan kamerayı açar; çektiğiniz fotoğraf ya da video kütüphaneye yüklenir. Telefonda ana ekrana ekleme ve uygulama kapalıyken bildirim, Bellek HTTPS’li bir adreste çalıştığında açılır; altyapısı hazır.',
+      },
+      {
+        kind: 'new',
+        title: 'Müşteri portalı',
+        body: 'Bir markanın sayfasında “Müşteriyle paylaş” › “Müşteri portalı…”: müşterinize bir kez gönderdiğiniz kalıcı bağlantı. Müşteri hesap açmadan o markanın planlı ve yayınlanmış gönderilerini aylara göre görür; “Onay bekleyen”, “Planlananlar” ve “Yayınlananlar” arasında geçer, gönderileri onaylar ya da düzeltme ister ve her gönderinin altında sizinle yazışır. Kararlar gönderinin müşteri onayına, yazışma düzenleyicideki “Müşteriyle yazışma” kutusuna düşer; yanıtınızı müşteri portalda görür. Taslaklar, fikirler, başka markalar ve ekibin iç yorumları hiç görünmez; ekip onayı açıksa yayınlanmamış gönderiler ancak ekip onayından sonra görünür. İsterseniz portala şifre koyun; bağlantıyı yenileyip eskisini geçersiz kılabilir ya da portalı kapatabilirsiniz. Müşteriniz Bellek’e bu bilgisayardan değil, ağdan ya da bir sunucudan erişebildiğinde kullanılır.',
+      },
+      {
+        kind: 'new',
+        title: 'Kısa video: şablon, açılış yazısı, müzik, konuşmadan altyazı',
+        body: 'Kütüphane’de birkaç görsel ya da video seçip “Montaj”: artık bir şablon seçebilirsiniz. “Hızlı kesme” Reels ve TikTok için (görseller 1,5 saniye, videolar en çok 4 saniye), “Hikâye” görselleri dörder saniye yavaşça yakınlaştırarak gösterir, “Sade” eskisi gibi. “Açılış yazısı” ilk üç saniyede büyük harflerle videonun üstünde durur. “Fon müziği” ile takımın müzik kitaplığından bir parça seçin ya da MP3, M4A, WAV yükleyin; müzik sona kadar sürer, seslendirmenin altında kısılır, sonda yavaşça biter. Altyazı artık seslendirme olmadan da eklenebilir: videodaki konuşma OpenAI ile yazıya dökülür ve konuşmanın zamanına göre ekrana gelir.',
+        link: '/kutuphane',
+      },
+      {
+        kind: 'new',
+        title: 'Bağlantıdan ekle: Google Drive ve Dropbox',
+        body: 'Kütüphane › ⋯ › “Bağlantıdan ekle…”: Drive’da “Bağlantıya sahip olan herkes” ile paylaşılmış bir dosyanın, Dropbox’taki bir dosyanın ya da bütün bir klasörün bağlantısını yapıştırın; görseller ve videolar indirilip kütüphaneye eklenir. Tek seferde on bağlantıya kadar. Canva tasarımları için PNG ya da MP4 olarak indirip yükleyin.',
+        link: '/kutuphane',
+      },
+      {
+        kind: 'fixed',
+        title: 'Pencerelerde imleç doğru alanda başlar',
+        body: 'Bir pencere açıldığında (ekip daveti, yeni koleksiyon, şablon adı ve benzerleri) imleç artık doğrudan yazılacak alanda duruyor; önceden Kapat düğmesine gidiyordu.',
+      },
+    ],
+  },
+  {
     id: '2026-12-01-gece',
     date: '2026-12-01',
     title: 'Gece çalışması: düzeltmeler ve yeni özellikler',
@@ -129,7 +188,7 @@ export const CHANGELOG: ChangeEntry[] = [
       {
         kind: 'new',
         title: 'Marka kılavuzu',
-        body: 'Hafıza’da bir markayı açıp “Kılavuz”a basın: logo, tanıtım cümlesi, hedef kitle ve değerler, renkler (HEX ve RGB kodlarıyla), yazı tipleri, ses tonu, her zaman ve asla kuralları, imza etiketleri, sosyal hesaplar ve örnek görseller tek ve düzenli bir sayfada toplanır. “Yazdır ya da PDF kaydet” ile ajansa, tasarımcıya ya da yeni ekip arkadaşına gönderebilirsiniz.',
+        body: 'Hafıza’da bir markayı açıp “Müşteriyle paylaş” › “Marka kılavuzu”nu seçin: logo, tanıtım cümlesi, hedef kitle ve değerler, renkler (HEX ve RGB kodlarıyla), yazı tipleri, ses tonu, her zaman ve asla kuralları, imza etiketleri, sosyal hesaplar ve örnek görseller tek ve düzenli bir sayfada toplanır. “Yazdır ya da PDF kaydet” ile ajansa, tasarımcıya ya da yeni ekip arkadaşına gönderebilirsiniz.',
         link: '/hafiza?sekme=brand',
       },
       {

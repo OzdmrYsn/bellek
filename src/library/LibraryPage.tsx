@@ -1,4 +1,6 @@
-import { Clapperboard, Copy, FolderMinus, PackageOpen, Heart, Images, MoreHorizontal, Search, Trash2, Upload, UserPlus, X } from 'lucide-react';
+import {
+  Camera, Clapperboard, Copy, FolderMinus, Heart, Images, Link2, MoreHorizontal, PackageOpen, Search, Trash2, Upload, UserPlus, X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api } from '../lib/api.ts';
@@ -12,6 +14,7 @@ import { trashAssets } from './actions.ts';
 import { AssetTile } from './AssetTile.tsx';
 import { DuplicatesDialog } from './Similar.tsx';
 import { UnusedDialog } from './Unused.tsx';
+import { LinkImportDialog } from './LinkImportDialog.tsx';
 import { AddToCollection, CollectionBanner, CollectionDialog, useCollections } from './Collections.tsx';
 import { EntityPickerDialog } from './EntityPicker.tsx';
 import { MontageDialog } from './MontageDialog.tsx';
@@ -70,6 +73,7 @@ export function LibraryPage() {
   const [newCollection, setNewCollection] = useState(false);
   const [duplicates, setDuplicates] = useState(false);
   const [unused, setUnused] = useState(false);
+  const [linking, setLinking] = useState(false);
   const team = app.team.members;
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -81,6 +85,7 @@ export function LibraryPage() {
   const [montage, setMontage] = useState(false);
   const [montageJob, setMontageJob] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const dragDepth = useRef(0);
 
@@ -213,6 +218,7 @@ export function LibraryPage() {
               )}
               items={[
                 { label: 'Yinelenenleri bul', icon: <Copy />, onSelect: () => setDuplicates(true) },
+                { label: 'Bağlantıdan ekle…', icon: <Link2 />, onSelect: () => setLinking(true), hidden: !canUpload },
                 { label: 'Kullanılmayanları bul', icon: <PackageOpen />, onSelect: () => setUnused(true), hidden: !canDelete },
               ]}
             />
@@ -228,6 +234,18 @@ export function LibraryPage() {
               hidden
               multiple
               accept={ACCEPT_ATTR}
+              onChange={(event) => {
+                void upload(mediaFiles(event.target.files));
+                event.target.value = '';
+              }}
+            />
+            {/* Telefonda doğrudan kamerayı açar: çek, yükle. */}
+            <input
+              ref={cameraInput}
+              type="file"
+              hidden
+              accept="image/*,video/*"
+              capture="environment"
               onChange={(event) => {
                 void upload(mediaFiles(event.target.files));
                 event.target.value = '';
@@ -415,9 +433,23 @@ export function LibraryPage() {
         </div>
       </div>
 
+      {/* Telefonda: tek dokunuşla fotoğraf ya da video çekip kütüphaneye ekle. */}
+      {canUpload && !selected.length && (
+        <button
+          type="button"
+          className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-[var(--z-sticky)] grid h-14 w-14 place-items-center rounded-full bg-ink text-bg shadow-[var(--shadow-pop)] md:hidden"
+          aria-label="Fotoğraf çek ve yükle"
+          disabled={progress !== null}
+          onClick={() => cameraInput.current?.click()}
+        >
+          {progress !== null ? <Spinner /> : <Camera className="h-6 w-6" />}
+        </button>
+      )}
+
       <CollectionDialog open={newCollection} onClose={() => setNewCollection(false)} onCreated={(created) => setParam('koleksiyon', created.id)} />
 
       <DuplicatesDialog open={duplicates} onClose={() => setDuplicates(false)} />
+      <LinkImportDialog open={linking} onClose={() => setLinking(false)} />
       <UnusedDialog open={unused} onClose={() => setUnused(false)} />
 
       <MontageDialog

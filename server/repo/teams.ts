@@ -322,6 +322,9 @@ export interface AccountSnapshot {
   teamName: string;
   /** Erişim veren ayarlar: eski bir yedek, iptal edilmiş bir bağlantıyı ya da kaldırılmış bir webhook'u geri getirmemeli. */
   access: Row[];
+  /** Müşteri portalları ve oturumları da erişimdir: kapatılmış ya da yenilenmiş bir bağlantı geri gelmez. */
+  portals: Row[];
+  portalSessions: Row[];
 }
 
 /** Dışarıya veri açan ya da gönderen ayarlar; yedekten dönüşte şimdiki hâlleri korunur. */
@@ -335,6 +338,8 @@ export function snapshotAccounts(): AccountSnapshot {
     activity: all<Row>(`SELECT * FROM activity ORDER BY id`),
     teamName: teamName(),
     access: all<Row>(`SELECT key, value FROM settings WHERE key IN (${ACCESS_SETTINGS.map(() => '?').join(',')})`, ...ACCESS_SETTINGS),
+    portals: all<Row>(`SELECT * FROM portals`),
+    portalSessions: all<Row>(`SELECT * FROM portal_sessions`),
   };
 }
 
@@ -351,6 +356,12 @@ export function restoreAccounts(snapshot: AccountSnapshot): void {
     // Şu an kapalı olan bir erişim, geri yüklenen veritabanında açık kalmasın.
     run(`DELETE FROM settings WHERE key IN (${ACCESS_SETTINGS.map(() => '?').join(',')})`, ...ACCESS_SETTINGS);
     for (const row of snapshot.access) run(`INSERT INTO settings (key, value) VALUES (?, ?)`, row.key, row.value);
+    run(`DELETE FROM portals`);
+    // Yedekte olmayan (sonradan açılmış) bir markanın portalı, marka geri gelmediği için yazılmaz.
+    const portals = snapshot.portals.filter((row) => get<Row>(`SELECT id FROM entities WHERE id = ?`, row.brand_id));
+    insertRows('portals', portals);
+    const kept = new Set(portals.map((row) => String(row.id)));
+    insertRows('portal_sessions', snapshot.portalSessions.filter((row) => kept.has(String(row.portal_id))));
   });
   if (!snapshot.users.length) return;
   tx(() => {

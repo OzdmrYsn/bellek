@@ -1,11 +1,12 @@
 import {
-  Accessibility, CircleX, Download, FileSpreadsheet, GalleryHorizontalEnd, LayoutTemplate, Megaphone, MessageCircle, MoreHorizontal, Newspaper, Plus, Sparkles, X,
+  Accessibility, CircleX, Download, FileSpreadsheet, GalleryHorizontalEnd, LayoutTemplate, Megaphone, MessageCircle, MoreHorizontal, Newspaper, Plus, Sparkles, Stamp, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { POST_STATUSES, getPlatform } from '../../shared/platforms.ts';
 import { can } from '../../shared/permissions.ts';
 import { checkReadiness, isBlocked } from '../../shared/readiness.ts';
+import { APPROVAL_LABEL } from './Approval.tsx';
 import type { Campaign, Post, PostStatus, ReviewStatus } from '../../shared/types.ts';
 import { applyLayout, needsLayout } from '../design/batch.ts';
 import { TEMPLATES } from '../design/templates.ts';
@@ -202,7 +203,13 @@ export function PostsPage() {
       checkReadiness(post, now).filter((item) => item.level === 'block').map((item) => item.text),
     ]),
   );
-  const items = (posts.data ?? []).filter((post) => (!missingAlt || lacksAlt(post)) && (!onlyBlocked || blockers.has(post.id)));
+  // Onaylayabilenler için: ekip onayı bekleyen gönderiler.
+  const canApprove = can(app.me, 'content.approve');
+  const [awaitingMe, setAwaitingMe] = useState(false);
+  const awaiting = (posts.data ?? []).filter((post) => post.approval?.status === 'pending');
+  const items = (posts.data ?? []).filter(
+    (post) => (!missingAlt || lacksAlt(post)) && (!onlyBlocked || blockers.has(post.id)) && (!awaitingMe || post.approval?.status === 'pending'),
+  );
   const campaign = campaigns.data?.find((item) => item.id === campaignId) ?? null;
 
   const setCampaign = (id: string) => {
@@ -212,13 +219,13 @@ export function PostsPage() {
     setParams(next, { replace: true });
   };
 
-  const filtered = status !== 'all' || !!brand || !!campaignId || !!assignee || missingAlt || onlyBlocked;
+  const filtered = status !== 'all' || !!brand || !!campaignId || !!assignee || missingAlt || onlyBlocked || awaitingMe;
   const canEdit = can(app.me, 'content.edit');
   const canDelete = can(app.me, 'content.delete');
   const selectable = canEdit || canDelete;
   const [selected, setSelected] = useState<string[]>([]);
   // Süzgeç değişince görünmeyen gönderiler seçimde kalmasın.
-  useEffect(() => setSelected([]), [status, brand, campaignId, assignee, missingAlt, onlyBlocked]);
+  useEffect(() => setSelected([]), [status, brand, campaignId, assignee, missingAlt, onlyBlocked, awaitingMe]);
   // Başkası silerse ya da durumu değişip listeden çıkarsa, görünmeyen gönderi seçili kalmasın.
   useEffect(() => {
     setSelected((current) => {
@@ -304,6 +311,17 @@ export function PostsPage() {
               onClick={() => setMissingAlt((value) => !value)}
             >
               <Accessibility /> Alt metni eksik{!missingAlt && ` (${altGaps})`}
+            </button>
+          )}
+          {canApprove && (awaiting.length > 0 || awaitingMe) && (
+            <button
+              type="button"
+              aria-pressed={awaitingMe}
+              title="Ekip onayına gönderilmiş, karar bekleyen gönderiler"
+              className={cx('btn btn-sm !h-8', awaitingMe ? 'btn-primary' : 'btn-outline')}
+              onClick={() => setAwaitingMe((value) => !value)}
+            >
+              <Stamp /> Onayımı bekleyen{!awaitingMe && ` (${awaiting.length})`}
             </button>
           )}
           {(blockers.size > 0 || onlyBlocked) && (
@@ -416,6 +434,11 @@ export function PostsPage() {
                             <MessageCircle className="h-3.5 w-3.5" /> {post.commentCount}
                           </span>
                         )}
+                        {post.approval && !post.review && (
+                          <span className={cx('text-[0.78rem] font-medium', post.approval.status === 'approved' ? 'text-ok' : post.approval.status === 'changes' ? 'text-warn' : 'text-ink-3')}>
+                            {APPROVAL_LABEL[post.approval.status]}
+                          </span>
+                        )}
                         {post.review && (
                           <span className={cx('text-[0.78rem] font-medium', post.review.status === 'approved' ? 'text-ok' : post.review.status === 'changes' ? 'text-warn' : 'text-ink-3')}>
                             {REVIEW_LABEL[post.review.status]}
@@ -436,7 +459,7 @@ export function PostsPage() {
         )}
       </div>
       {selected.length > 0 && (
-        <BulkBar posts={items.filter((post) => selected.includes(post.id))} brands={brands} members={members} canEdit={canEdit} canDelete={canDelete} onDone={() => setSelected([])} />
+        <BulkBar posts={items.filter((post) => selected.includes(post.id))} brands={brands} members={members} canEdit={canEdit} canDelete={canDelete} canApprove={canApprove} onDone={() => setSelected([])} />
       )}
       <ImportDialog open={importing} onClose={() => setImporting(false)} />
       <PlanDialog open={planning} onClose={() => setPlanning(false)} brandId={brand || undefined} />

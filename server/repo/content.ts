@@ -1,14 +1,16 @@
 import { foldText } from '../../shared/handles.ts';
 import { cleanHashtags } from '../../shared/hashtags.ts';
+import { can } from '../../shared/permissions.ts';
 import { getFormat, getPlatform } from '../../shared/platforms.ts';
 import crypto from 'node:crypto';
 import type {
-  Campaign, CampaignReviewLink, CampaignReviewView, ChatMode, Design, DesignDoc, PlatformId, Post, PostData, PostReview, PostStatus,
-  ReviewStatus, ReviewView, RevisionSource, SearchResult, TrashItem,
+  ApprovalStatus, Campaign, CampaignReviewLink, CampaignReviewView, ChatMode, Design, DesignDoc, PlatformId, Post, PostApproval, PostData, PostReview,
+  PostStatus, ReviewStatus, ReviewView, RevisionSource, SearchResult, TrashItem,
 } from '../../shared/types.ts';
 import { currentTab, currentUserId } from '../context.ts';
 import { all, get, newId, now, parseJson, run, tx, type Row } from '../db.ts';
 import { emit } from '../events.ts';
+import { getSettings } from '../settings.ts';
 import { getAssets } from '../storage.ts';
 import { Invalid, NotFound } from './entities.ts';
 import { deleteRevisions, recordRevision, type PostText } from './revisions.ts';
@@ -70,6 +72,7 @@ function toPost(row: Row, review: PostReview | null, commentCount = 0): Post {
     campaignId: (row.campaign_id as string | null) ?? null,
     data: parseJson<PostData>(row.data, {}),
     review,
+    approval: parseJson<PostApproval | null>(row.approval, null),
     title: String(row.title ?? ''),
     platform: row.platform as PlatformId,
     format: String(row.format),
@@ -252,9 +255,85 @@ export function updatePost(id: string, patch: PostInput, source: RevisionSource 
     now(), id,
   );
   recordRevision(id, before, after, source, String(row.updated_at));
+  reopenApprovalIfChanged(row, before, after, patch);
   const post = getPost(id)!;
   emit({ type: 'post.updated', post, by: currentUserId(), tab: currentTab() });
   return post;
+}
+
+// ───────────────────────── Ekip onayı ─────────────────────────
+
+function mayApprove(userId: string | null): boolean {
+  if (!userId) return false;
+  const user = get<Row>(`SELECT role, permissions FROM users WHERE id = ?`, userId);
+  return !!user && can({ role: String(user.role), permissions: parseJson<string[]>(user.permissions, []) }, 'content.approve');
+}
+
+/**
+ * Onaylanmış gönderinin müşterinin göreceği metni ya da medyası, onaylama yetkisi olmayan biri
+ * tarafından değiştirilirse onay yeniden beklemeye düşer. Notlar, görsel istemi, tarih ve durum
+ * onayı bozmaz.
+ */
+function reopenApprovalIfChanged(row: Row, before: PostText, after: PostText, patch: PostInput): void {
+  const approval = parseJson<PostApproval | null>(row.approval, null);
+  if (approval?.status !== 'approved') return;
+  const data = patch.data;
+  const changed =
+    before.title !== after.title || before.caption !== after.caption || before.hashtags !== after.hashtags ||
+    (patch.assetIds !== undefined && JSON.stringify([...new Set(patch.assetIds)]) !== String(row.asset_ids)) ||
+    (data !== undefined && (data.headline !== undefined || data.subline !== undefined || data.slides !== undefined) &&
+      JSON.stringify(cleanData(data, parseJson<PostData>(row.data, {}))) !== JSON.stringify(parseJson<PostData>(row.data, {})));
+  if (!changed || mayApprove(currentUserId())) return;
+  const next: PostApproval = { ...approval, status: 'pending', decidedBy: null, decidedAt: null, reopened: true, note: 'Onaylandıktan sonra metin ya da medya değişti.' };
+  run(`UPDATE posts SET approval = ? WHERE id = ?`, JSON.stringify(next), row.id);
+}
+
+function writeApproval(postId: string, approval: PostApproval | null): Post {
+  if (!run(`UPDATE posts SET approval = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL`, approval ? JSON.stringify(approval) : null, now(), postId).changes) {
+    throw new NotFound('Gönderi bulunamadı.');
+  }
+  const post = getPost(postId)!;
+  emit({ type: 'post.updated', post, by: currentUserId(), tab: currentTab() });
+  return post;
+}
+
+/** Gönderiyi ekip onayına gönderir (ya da düzeltmeden sonra yeniden gönderir). */
+export function requestApproval(postId: string, note = ''): Post {
+  return writeApproval(postId, {
+    status: 'pending', requestedBy: currentUserId(), requestedAt: now(), decidedBy: null, decidedAt: null, note: note.trim().slice(0, 600),
+  });
+}
+
+/** Onaylayanın kararı; gönderi onaya gönderilmemiş olsa da doğrudan onaylanabilir. */
+export function decideApproval(postId: string, decision: Exclude<ApprovalStatus, 'pending'>, note = ''): Post {
+  const row = get<Row>(`SELECT approval FROM posts WHERE id = ? AND deleted_at IS NULL`, postId);
+  if (!row) throw new NotFound('Gönderi bulunamadı.');
+  const current = parseJson<PostApproval | null>(row.approval, null);
+  if (decision === 'changes' && !note.trim()) throw new Invalid('Neyin düzeltilmesi gerektiğini kısaca yazın.');
+  return writeApproval(postId, {
+    status: decision,
+    requestedBy: current?.requestedBy ?? null,
+    requestedAt: current?.requestedAt ?? null,
+    decidedBy: currentUserId(),
+    decidedAt: now(),
+    note: note.trim().slice(0, 600),
+  });
+}
+
+export function withdrawApproval(postId: string): Post {
+  return writeApproval(postId, null);
+}
+
+/** Ayarlarda açıksa müşteri bağlantısı yalnızca ekip onayından geçmiş gönderiler için açılır. */
+function assertApprovedForClient(posts: Pick<Post, 'approval'>[]): void {
+  if (!getSettings().workflow.internalApproval) return;
+  const waiting = posts.filter((post) => post.approval?.status !== 'approved').length;
+  if (!waiting) return;
+  throw new Invalid(
+    posts.length === 1
+      ? 'Müşteriye göndermeden önce ekip onayı gerekiyor. Gönderiyi ekip onayına gönderin.'
+      : `${waiting} gönderi henüz ekip onayından geçmedi. Müşteri bağlantısı ekip onayından sonra açılır.`,
+  );
 }
 
 /** Yalnızca etkin bir üye sorumlu olabilir. */
@@ -319,7 +398,9 @@ export function renameCampaign(id: string, title: string): Campaign | undefined 
 
 /** Gönderi için onay bağlantısı açar; bekleyen bir tane varsa onu döndürür. */
 export function openReview(postId: string): Post {
-  if (!get<Row>(`SELECT id FROM posts WHERE id = ? AND deleted_at IS NULL`, postId)) throw new NotFound('Gönderi bulunamadı.');
+  const existing = getPost(postId);
+  if (!existing || existing.deletedAt) throw new NotFound('Gönderi bulunamadı.');
+  assertApprovedForClient([existing]);
   const pending = get<Row>(
     `SELECT token FROM reviews WHERE post_id = ? AND status = 'pending' AND campaign_token IS NULL ORDER BY created_at DESC LIMIT 1`, postId,
   );
@@ -372,6 +453,7 @@ export function openCampaignReview(campaignId: string): CampaignReviewLink {
   if (!getCampaign(campaignId)) throw new NotFound('Kampanya bulunamadı.');
   const posts = listPosts({ campaignId });
   if (!posts.length) throw new Invalid('Bu kampanyada gönderi yok.');
+  assertApprovedForClient(posts);
   const link = tx(() => {
     let existing = campaignReviewLink(campaignId);
     if (!existing) {

@@ -41,6 +41,10 @@ export const PERMISSIONS = [
     description: 'Gönderi, kampanya ve tasarım oluşturur; takvimi düzenler.',
   },
   {
+    id: 'content.approve', group: 'content', label: 'İçerik onaylayabilir',
+    description: 'Ekip onayına gönderilen gönderileri onaylar ya da düzeltme ister; müşteriye gitmeden önceki son göz.',
+  },
+  {
     id: 'content.delete', group: 'content', label: 'İçerik silebilir',
     description: 'Gönderi ve tasarımları çöp kutusuna taşır.',
   },

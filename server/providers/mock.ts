@@ -218,6 +218,29 @@ function taskReply(request: TextRequest): string | null {
       })),
     );
   }
+  if (system.includes('TASK:voice')) {
+    return JSON.stringify({
+      tone: 'Sıcak ve samimi; kısa cümleler kurar, okura “sen” diye seslenir. Abartıdan uzak, günlük bir dil kullanır.',
+      dos: ['Kısa cümleler kur', 'Okura “sen” diye seslen', 'Sonda bir soru sor'],
+      donts: 'Ünlem yığma\nİndirim dili kullanma',
+      notes: ['Gönderiler sık sık “Günaydın” ile açılıyor.', 'Hafta sonu gönderilerinde tadım günü duyuruluyor.'],
+    });
+  }
+  if (system.includes('TASK:translate')) {
+    // Deneme çevirisi: hedef dilin adını başa koyar, kare sayısını korur.
+    const user = lastUserText(request);
+    const language = user.match(/Target language: (\w+)/)?.[1] ?? 'English';
+    const caption = user.split('Caption:\n')[1]?.split('\n\nHashtags:')[0] ?? '';
+    const slides = user.includes('Slides:\n') ? (JSON.parse(user.split('Slides:\n')[1]) as { headline: string; body: string }[]) : null;
+    return JSON.stringify({
+      title: `[${language}] başlık`,
+      caption: `[${language}] ${caption}`,
+      hashtags: ['#translated', '#deneme'],
+      headline: user.includes('Headline on the image') ? `[${language}] headline` : null,
+      subline: null,
+      slides: slides ? slides.map((slide) => ({ headline: `[${language}] ${slide.headline}`, body: slide.body })) : null,
+    });
+  }
   if (system.includes('TASK:insights')) {
     return JSON.stringify([
       { content: 'Perde arkası gönderileri ürün fotoğraflarından belirgin biçimde daha çok kaydediliyor.', category: 'fact' },

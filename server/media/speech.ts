@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { SpeechOption, SpeechProvider } from '../../shared/types.ts';
-import { paths } from '../config.ts';
+import { MOCK, paths } from '../config.ts';
 import { createAdapter } from '../providers/index.ts';
 import { ProviderError } from '../providers/types.ts';
 import { getSecret } from '../secrets.ts';
@@ -90,4 +90,54 @@ export async function synthesize(provider: SpeechProvider, text: string, voice: 
     await fsp.rm(raw, { force: true });
   }
   return out;
+}
+
+// ───────────────────────── Konuşmayı yazıya dökme ─────────────────────────
+
+export interface SpeechSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** Videodaki konuşmadan altyazı çıkarılabilir mi (OpenAI anahtarı gerekir). */
+export function canTranscribe(): boolean {
+  return MOCK || ready('openai');
+}
+
+/**
+ * Videonun sesini zaman damgalı cümlelere döker. Ses önce tek kanallı, düşük boyutlu bir
+ * dosyaya indirilir; OpenAI'nin 25 MB sınırına uzun videolar da sığar.
+ */
+export async function transcribe(videoFile: string, signal?: AbortSignal): Promise<SpeechSegment[]> {
+  if (MOCK) {
+    return [
+      { start: 0.2, end: 1.6, text: 'Deneme altyazısının birinci cümlesi.' },
+      { start: 1.7, end: 2.9, text: 'Ve ikinci cümlesi.' },
+    ];
+  }
+  const info = getProvider('openai');
+  if (!info || !ready('openai')) throw new ProviderError('Videodaki konuşmadan altyazı için OpenAI anahtarı gerekir. Ayarlar → Yapay zekâlar bölümünden ekleyin.');
+  const audio = path.join(paths.tmp, `yazi-${crypto.randomBytes(8).toString('hex')}.mp3`);
+  try {
+    await ffmpeg(['-i', videoFile, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', audio], signal);
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(await fsp.readFile(audio))], { type: 'audio/mpeg' }), 'ses.mp3');
+    form.append('model', 'whisper-1');
+    form.append('response_format', 'verbose_json');
+    form.append('timestamp_granularities[]', 'segment');
+    const response = await fetch(`${info.baseUrl.replace(/\/+$/, '')}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${getSecret('openai')}` },
+      body: form,
+      signal,
+    });
+    if (!response.ok) throw new ProviderError(`Konuşma yazıya dökülemedi (OpenAI ${response.status}).`);
+    const data = (await response.json()) as { segments?: { start?: number; end?: number; text?: string }[] };
+    return (data.segments ?? [])
+      .map((segment) => ({ start: Number(segment.start) || 0, end: Number(segment.end) || 0, text: String(segment.text ?? '').trim() }))
+      .filter((segment) => segment.text && segment.end > segment.start);
+  } finally {
+    await fsp.rm(audio, { force: true });
+  }
 }

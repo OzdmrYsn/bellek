@@ -231,16 +231,38 @@ export interface JobRef {
 
 export type JobOp = 'generate' | 'inpaint' | 'remove-bg' | 'upscale' | 'montage';
 
+/**
+ * Kısa video şablonu: `plain` görseller üçer saniye; `fast` hızlı kesme (görseller 1,5 sn,
+ * videolar en çok 4 sn); `story` görseller dörder saniye, yavaşça yakınlaşarak.
+ */
+export type MontageStyle = 'plain' | 'fast' | 'story';
+
 export interface MontageSpec {
   /** Sırayla birleştirilecek video ve görseller. */
   assetIds: ID[];
   width: number;
   height: number;
   voiceover?: { text: string; provider: SpeechProvider; voice?: string };
+  /** Seslendirme varsa metinden; yoksa videodaki konuşmadan (OpenAI ile yazıya dökülür). */
   subtitles?: boolean;
   /** Sona logolu kapanış eklenecek marka. */
   outroBrandId?: ID | null;
   title?: string;
+  style?: MontageStyle;
+  /** İlk saniyelerde videonun üstünde büyük harflerle duran açılış yazısı. */
+  hook?: string;
+  /** Takımın müzik kitaplığından fon müziği. */
+  musicId?: ID | null;
+}
+
+/** Takımın montajlarda kullandığı müzik dosyası. */
+export interface MusicTrack {
+  id: ID;
+  name: string;
+  duration: number;
+  size: number;
+  url: string;
+  createdAt: string;
 }
 
 export type SpeechProvider = 'local' | 'openai' | 'google';
@@ -381,6 +403,61 @@ export interface ReviewView {
   brandName: string | null;
 }
 
+/** Müşteri portalında gönderi altındaki yazışma: müşterinin yorumları ve ekibin yanıtları. */
+export interface ClientComment {
+  id: ID;
+  postId: ID;
+  /** Müşterinin yazdığı ad ya da yanıtlayan üyenin adı. */
+  authorName: string;
+  /** Ekipten bir üyenin yanıtı. */
+  fromTeam: boolean;
+  body: string;
+  createdAt: string;
+}
+
+/** Markanın müşteri portalı (ekibin gördüğü); kapalıysa `null`. */
+export interface PortalInfo {
+  token: string;
+  hasPassword: boolean;
+  createdAt: string;
+  lastSeenAt: string | null;
+}
+
+/** Portalda müşterinin gördüğü gönderi: yalnızca paylaşılacak kadarı. */
+export interface PortalPost {
+  id: ID;
+  title: string;
+  platform: PlatformId;
+  format: string;
+  caption: string;
+  hashtags: string[];
+  scheduledAt: string | null;
+  status: PostStatus;
+  media: { url: string; kind: AssetKind; alt: string }[];
+  review: { status: ReviewStatus; reviewer: string; comment: string; decidedAt: string | null } | null;
+  comments: ClientComment[];
+}
+
+export interface PortalView {
+  brand: { name: string; logoUrl: string | null };
+  posts: PortalPost[];
+}
+
+/** Ekip içi onay: müşteriye gitmeden önce takımdan bir onaylayanın kararı. */
+export type ApprovalStatus = 'pending' | 'approved' | 'changes';
+
+export interface PostApproval {
+  status: ApprovalStatus;
+  requestedBy: ID | null;
+  requestedAt: string | null;
+  decidedBy: ID | null;
+  decidedAt: string | null;
+  /** İsteyenin açıklaması ya da karar verenin notu. */
+  note: string;
+  /** Onaylandıktan sonra metin ya da medya değişti; yeniden onay bekliyor. */
+  reopened?: boolean;
+}
+
 export interface Post {
   id: ID;
   /** Takım içi yorum sayısı. */
@@ -391,6 +468,8 @@ export interface Post {
   campaignId: ID | null;
   data: PostData;
   review: PostReview | null;
+  /** Ekip içi onay; hiç istenmediyse `null`. */
+  approval: PostApproval | null;
   title: string;
   platform: PlatformId;
   format: string;
@@ -603,7 +682,14 @@ export interface GenerationSettings {
   videoDuration: number;
 }
 
+/** Takımın çalışma düzeni. */
+export interface WorkflowSettings {
+  /** Müşteri onay bağlantısı ancak ekip onayından sonra açılır. */
+  internalApproval: boolean;
+}
+
 export interface Settings {
+  workflow: WorkflowSettings;
   defaults: Defaults;
   backup: BackupSettings;
   generation: GenerationSettings;
@@ -611,6 +697,20 @@ export interface Settings {
   customInstructions: string;
   budget: BudgetSettings;
   onboarded: boolean;
+}
+
+/** Geçmiş gönderilerden çıkarılan marka sesi; kaydedilmez, kullanıcı seçtiklerini uygular. */
+export interface VoiceLearning {
+  postCount: number;
+  /** Modelin okuduğu gönderi sayısı (en fazla 80). */
+  sampleCount: number;
+  averageLength: number;
+  emoji: 'none' | 'light' | 'rich';
+  hashtags: { tag: string; count: number }[];
+  tone: string;
+  dos: string;
+  donts: string;
+  notes: string[];
 }
 
 export interface MemorySuggestion {
@@ -645,7 +745,7 @@ export interface BackupStatus {
 }
 
 export interface Bootstrap {
-  app: { name: string; version: string; dataDir: string; mock: boolean; ffmpeg: boolean; local: boolean; fal: boolean };
+  app: { name: string; version: string; dataDir: string; mock: boolean; ffmpeg: boolean; local: boolean; fal: boolean; transcribe: boolean };
   settings: Settings;
   providers: ProviderInfo[];
   models: ModelRef[];
@@ -910,7 +1010,7 @@ export interface SavedPrompt {
 
 // ───────────────────────── Bildirimler ─────────────────────────
 
-export type NotificationKind = 'review' | 'review.reminder' | 'job.failed' | 'job.done' | 'budget' | 'post.due' | 'member.joined' | 'comment' | 'digest' | 'safety' | 'login' | 'assigned';
+export type NotificationKind = 'review' | 'review.reminder' | 'approval' | 'report' | 'job.failed' | 'job.done' | 'budget' | 'post.due' | 'member.joined' | 'comment' | 'digest' | 'safety' | 'login' | 'assigned';
 
 /** Gönderide takım içi yorum. */
 export interface PostComment {

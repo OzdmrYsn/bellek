@@ -13,6 +13,7 @@ import { keys, queryClient, refreshApp, useApp, useBackup, useTrash, useUsage } 
 import { attempt, confirmDialog, toast, useUI, type Theme } from '../lib/store.ts';
 import { Empty, Notice, PageHeader, Segmented, SettingRow, Spinner, Switch, UserAvatar } from '../ui/kit.tsx';
 import { useCan } from '../lib/auth.ts';
+import { useInstall } from '../lib/install.ts';
 import { AccountSection } from './Account.tsx';
 import { IntegrationsSection } from './Integrations.tsx';
 import { ProvidersSection } from './Providers.tsx';
@@ -77,6 +78,32 @@ function ModelDefault({ kind, slot, title, description }: { kind: ModelKind; slo
   );
 }
 
+/** Bellek'i Dock'a ya da ana ekrana kendi penceresiyle açılan bir uygulama olarak ekler. */
+function InstallRow() {
+  const { state, install } = useInstall();
+  const apple = /Mac|iPhone|iPad/.test(navigator.userAgent) && !/Chrome|Edg/.test(navigator.userAgent);
+  return (
+    <SettingRow
+      title="Uygulama olarak yükle"
+      description={
+        state === 'installed'
+          ? 'Bellek bu cihazda uygulama olarak açık.'
+          : state === 'ready'
+            ? 'Bellek kendi penceresinde açılır; Dock’ta, Başlat menüsünde ya da ana ekranda durur.'
+            : apple
+              ? 'Safari’de Paylaş menüsünden “Dock’a Ekle” (Mac) ya da “Ana Ekrana Ekle” (iPhone) seçin.'
+              : 'Tarayıcının adres çubuğundaki yükle simgesini ya da menüdeki “Uygulamayı yükle”yi kullanın. Telefonda Bellek HTTPS’li bir adresten açıldığında eklenebilir.'
+      }
+    >
+      {state === 'ready' && (
+        <button type="button" className="btn btn-outline" onClick={() => void install()}>
+          <Download /> Yükle
+        </button>
+      )}
+    </SettingRow>
+  );
+}
+
 function GeneralSection() {
   const app = useApp();
   const editable = useCan('settings.manage');
@@ -101,6 +128,7 @@ function GeneralSection() {
             ]}
           />
         </SettingRow>
+        <InstallRow />
       </Group>
 
       {!editable && (
@@ -109,6 +137,19 @@ function GeneralSection() {
         </div>
       )}
       <Locked locked={!editable}>
+      <Group title="İş akışı">
+        <SettingRow
+          title="Müşteriden önce ekip onayı"
+          description="Açıkken müşteri onay bağlantısı ancak takımdan “İçerik onaylayabilir” yetkisi olan biri gönderiyi onayladıktan sonra açılır. Onaydan sonra metin ya da medya değişirse onay yeniden beklemeye düşer."
+        >
+          <Switch
+            checked={app.settings.workflow.internalApproval}
+            label="Müşteriden önce ekip onayı"
+            onChange={(internalApproval) => void saveSettings({ workflow: { internalApproval } })}
+          />
+        </SettingRow>
+      </Group>
+
       <Group title="Varsayılan modeller">
         <ModelDefault kind="text" slot="text" title="Metin ve yönetmen" description="Sohbeti yürütür, istemleri yazar, gönderileri hazırlar." />
         <ModelDefault kind="text" slot="utility" title="Hızlı işler" description="Sohbet başlığı ve etiket önerisi gibi küçük işler. Ekonomik bir model seçin." />

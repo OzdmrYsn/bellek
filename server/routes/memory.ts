@@ -1,6 +1,8 @@
 import { Router } from 'express';
-import type { EntityAssetRole } from '../../shared/types.ts';
-import { extractBrand, generateProfile, importBrandSite, learnFromFavorites } from '../ai/tasks.ts';
+import type { EntityAssetRole, VoiceLearning } from '../../shared/types.ts';
+import { VOICE_SAMPLE_LIMIT, parsePastPosts, voiceStats } from '../../shared/voice.ts';
+import { extractBrand, generateProfile, importBrandSite, learnFromFavorites, learnVoice } from '../ai/tasks.ts';
+import { listPosts } from '../repo/content.ts';
 import {
   Invalid, NotFound, createEntity, createMemory, deleteEntity, deleteMemory, getEntityDetail, linkAssets, listEntities,
   listMemories, reorderAssets, unlinkAsset, updateEntity, updateLink, updateMemory, type EntityInput,
@@ -107,6 +109,40 @@ entityRouter.post('/:id/profile', need('memory.edit', 'studio.generate'), async 
 entityRouter.post('/:id/brand-extract', need('memory.edit', 'studio.generate'), async (req, res) => {
   await extractBrand(req.params.id, String((req.body as { text?: string }).text ?? ''));
   res.json(getEntityDetail(req.params.id));
+});
+
+const voiceUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 30 * 1024 * 1024, files: 1 } }).single('file');
+
+/**
+ * Markanın geçmiş gönderilerinden sesini öğrenir: Instagram dışa aktarımı (JSON), LinkedIn ya da
+ * başka bir tablo (CSV), yapıştırılmış metin ve istenirse Bellek'te yayınlanmış gönderiler.
+ * Hiçbir şey kaydedilmez; kullanıcı önerilerden seçtiklerini uygular.
+ */
+entityRouter.post('/:id/voice', need('memory.edit', 'studio.generate'), voiceUpload, async (req, res) => {
+  const entity = getEntity(String(req.params.id));
+  if (!entity || entity.deletedAt) throw new NotFound('Varlık bulunamadı.');
+  if (entity.type !== 'brand') throw new Invalid('Ses tonu yalnızca markalar için öğrenilir.');
+  const body = (req.body ?? {}) as { text?: string; bellek?: string };
+  const posts = [
+    ...(req.file ? parsePastPosts(req.file.buffer.toString('utf8'), req.file.originalname) : []),
+    ...(body.text ? parsePastPosts(String(body.text)) : []),
+    ...(body.bellek === '1'
+      ? listPosts({ brandId: entity.id, status: 'published' }).map((post) => [post.caption, post.hashtags.join(' ')].filter(Boolean).join('\n\n'))
+      : []),
+  ];
+  const unique = [...new Map(posts.map((post) => [post.toLocaleLowerCase('tr-TR'), post])).values()].filter((post) => post.trim().length >= 12);
+  if (unique.length < 3) {
+    throw new Invalid(
+      req.file && !posts.length
+        ? 'Dosyada gönderi metni bulunamadı. Instagram için “Bilgilerini indir”den JSON biçiminde aldığınız posts_1.json dosyasını, LinkedIn için Shares.csv dosyasını seçin.'
+        : 'Marka sesini çıkarmak için en az üç gönderi gerekiyor.',
+    );
+  }
+  const sample = unique.slice(0, VOICE_SAMPLE_LIMIT);
+  const stats = voiceStats(unique);
+  const learned = await learnVoice(entity.id, sample);
+  const result: VoiceLearning = { ...stats, sampleCount: sample.length, ...learned };
+  res.json(result);
 });
 
 /** Markanın web sitesinden logo, renk, yazı tipi ve tanıtım metnini çeker. */

@@ -7,7 +7,8 @@ import { api } from '../lib/api.ts';
 import { cx, dateTime } from '../lib/format.ts';
 import { Logo, Spinner } from '../ui/kit.tsx';
 
-function Media({ view }: { view: ReviewView }) {
+/** Gönderinin görselleri: kaydırmalı, platformun oranında. Portal da kullanır. */
+export function Media({ view }: { view: { post: Pick<ReviewView['post'], 'platform' | 'format' | 'media'> } }) {
   const format = getFormat(view.post.platform, view.post.format);
   const track = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);

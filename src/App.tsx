@@ -7,6 +7,7 @@ import { PostEditorRoute } from './content/PostEditor.tsx';
 import { PostsPage } from './content/PostsPage.tsx';
 import { CampaignReviewPage } from './content/CampaignReviewPage.tsx';
 import { ReviewPage } from './content/ReviewPage.tsx';
+import { PortalPage } from './content/PortalPage.tsx';
 import { rememberAccount } from './lib/accounts.ts';
 import { authKey, useAuth } from './lib/auth.ts';
 import { useLive } from './lib/live.ts';
@@ -30,6 +31,7 @@ const DesignEditorPage = lazy(() => import('./design/DesignEditor.tsx'));
 const SettingsPage = lazy(() => import('./settings/SettingsPage.tsx'));
 const WhatsNewPage = lazy(() => import('./shell/WhatsNew.tsx'));
 const BrandGuidePage = lazy(() => import('./memory/BrandGuide.tsx'));
+const MonthlyReportPage = lazy(() => import('./content/MonthlyReport.tsx'));
 const ResultsPage = lazy(() => import('./content/ResultsPage.tsx'));
 
 /** Onay bağlantıları oturum ve uygulama verisi gerektirmez; kabuğun dışında açılır. */
@@ -41,6 +43,9 @@ export function App() {
   if (campaignToken) return <CampaignReviewPage token={campaignToken} />;
   const token = matchPath('/onay/:token', location.pathname)?.params.token;
   if (token) return <ReviewPage token={token} />;
+  // Müşteri portalı: markanın paylaşılan gönderileri, hesapsız (isteğe bağlı şifreyle).
+  const portal = matchPath('/portal/:token', location.pathname)?.params.token;
+  if (portal) return <PortalPage token={portal} />;
   // Davet bağlantısı: giriş yapılınca ana sayfaya dönülür, ilk giriş adımı oradan sürer.
   const invite = matchPath('/davet/:token', location.pathname)?.params.token;
   if (invite) return <InviteScreen token={invite} onDone={() => navigate('/', { replace: true })} />;
@@ -131,6 +136,7 @@ function Studio() {
       <Routes>
         {/* Kılavuz yazdırılmak için kabuğun dışında, tam sayfa açılır. */}
         <Route path="hafiza/:id/kilavuz" element={<Suspense fallback={<PageLoader />}><BrandGuidePage /></Suspense>} />
+        <Route path="hafiza/:id/rapor" element={<Suspense fallback={<PageLoader />}><MonthlyReportPage /></Suspense>} />
         <Route element={<Shell />}>
           <Route index element={<StudioPage />} />
           <Route path="c/:id" element={<StudioPage />} />

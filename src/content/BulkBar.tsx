@@ -1,4 +1,4 @@
-import { CalendarClock, CircleDot, Tag, Trash2, UserCheck, X } from 'lucide-react';
+import { CalendarClock, CircleDot, Stamp, Tag, Trash2, UserCheck, X } from 'lucide-react';
 import { useState } from 'react';
 import { POST_STATUSES } from '../../shared/platforms.ts';
 import type { Entity, Post, TeamMember } from '../../shared/types.ts';
@@ -15,8 +15,8 @@ interface BulkResult {
 
 /** İçerik listesinde seçili gönderiler için alttan çıkan eylem çubuğu. */
 export function BulkBar({
-  posts, brands, members, canEdit, canDelete, onDone,
-}: { posts: Post[]; brands: Entity[]; members: TeamMember[]; canEdit: boolean; canDelete: boolean; onDone: () => void }) {
+  posts, brands, members, canEdit, canDelete, canApprove = false, onDone,
+}: { posts: Post[]; brands: Entity[]; members: TeamMember[]; canEdit: boolean; canDelete: boolean; canApprove?: boolean; onDone: () => void }) {
   const ids = posts.map((post) => post.id);
   const [days, setDays] = useState('7');
 
@@ -169,6 +169,16 @@ export function BulkBar({
               )}
             </Popover>
           </>
+        )}
+        {canApprove && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => void run({ action: 'approve' }, (r) => `${r.count} gönderi ekip onayından geçti.`)}
+            title="Seçili gönderilere ekip onayı verir"
+          >
+            <Stamp /> Onayla
+          </button>
         )}
         {canDelete && (
           <button type="button" className="btn btn-ghost btn-sm !text-danger" onClick={() => void remove()}>

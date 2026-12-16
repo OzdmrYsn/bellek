@@ -9,6 +9,7 @@ import { attempt, toast } from '../lib/store.ts';
 import { SuggestionDialog } from '../memory/SuggestionDialog.tsx';
 import { IconButton, Notice, Spinner, Switch } from '../ui/kit.tsx';
 import { REVIEW_LABEL } from './PostsPage.tsx';
+import { ClientThread } from './ClientThread.tsx';
 
 type Queue = (patch: Record<string, unknown>) => void;
 
@@ -267,7 +268,7 @@ export function ResultsSection({ post, queue, flush, hasText }: { post: Post; qu
 
 // ───────────────────────── Onay bağlantısı ─────────────────────────
 
-export function ReviewSection({ post, local, flush }: { post: Post; local: boolean; flush: () => Promise<void> }) {
+export function ReviewSection({ post, local, flush, blocked = false }: { post: Post; local: boolean; flush: () => Promise<void>; blocked?: boolean }) {
   const [busy, setBusy] = useState(false);
   const review = post.review;
   const url = review?.token ? `${window.location.origin}/onay/${review.token}` : '';
@@ -289,7 +290,7 @@ export function ReviewSection({ post, local, flush }: { post: Post; local: boole
   return (
     <section id="gonderi-onay" aria-label="Onay">
       <div className="mb-2 flex items-end justify-between gap-3">
-        <span className="label !mb-0">Onay</span>
+        <span className="label !mb-0">Müşteri onayı</span>
         {review && (
           <span className={cx('text-[0.8rem] font-medium', review.status === 'approved' ? 'text-ok' : review.status === 'changes' ? 'text-warn' : 'text-ink-3')}>
             {REVIEW_LABEL[review.status]}
@@ -299,8 +300,12 @@ export function ReviewSection({ post, local, flush }: { post: Post; local: boole
 
       {!review ? (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
-          <p className="hint max-w-[30rem]">Müşteriniz ya da ekibiniz gönderiyi hesap açmadan görür; onaylar ya da ne değişsin yazar. Bağlantı yalnızca bu gönderiyi gösterir.</p>
-          <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={open}>
+          <p className="hint max-w-[30rem]">
+            {blocked
+              ? 'Takımınızda müşteri onay bağlantısı ekip onayından sonra açılıyor. Önce yukarıdan ekip onayına gönderin.'
+              : 'Müşteriniz gönderiyi hesap açmadan görür; onaylar ya da ne değişsin yazar. Bağlantı yalnızca bu gönderiyi gösterir.'}
+          </p>
+          <button type="button" className="btn btn-outline btn-sm" disabled={busy || blocked} onClick={open}>
             {busy ? <Spinner /> : <Link2 />} Onay bağlantısı oluştur
           </button>
         </div>
@@ -347,6 +352,7 @@ export function ReviewSection({ post, local, flush }: { post: Post; local: boole
           )}
         </div>
       )}
+      <ClientThread post={post} />
     </section>
   );
 }

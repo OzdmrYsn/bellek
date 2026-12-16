@@ -1,4 +1,4 @@
-import { ChartColumn, Download, FileSpreadsheet, Lightbulb } from 'lucide-react';
+import { ChartColumn, Download, FileBarChart, FileSpreadsheet, Lightbulb } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { PLATFORMS, getPlatform } from '../../shared/platforms.ts';
@@ -235,6 +235,11 @@ export default function ResultsPage() {
               <option value="">Tüm markalar</option>
               {brands.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
+          )}
+          {brand && (
+            <Link to={`/hafiza/${brand}/rapor`} className="btn btn-outline btn-sm !h-8" title="Seçili markanın aylık müşteri raporu">
+              <FileBarChart /> Aylık rapor
+            </Link>
           )}
         </div>
       </PageHeader>

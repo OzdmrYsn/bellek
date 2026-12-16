@@ -443,6 +443,57 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE users ADD COLUMN muted_notifications TEXT NOT NULL DEFAULT '[]';
   `,
+  // v19 — ekip içi onay (JSON) ve yeni "İçerik onaylayabilir" yetkisi. Önceki bütün yetkilere
+  // sahip üyeler (Yönetici rolü) yeni yetkiyi de alır; rolleri değişmiş görünmesin.
+  `
+  ALTER TABLE posts ADD COLUMN approval TEXT;
+  UPDATE users SET permissions = json_insert(permissions, '$[#]', 'content.approve')
+   WHERE role <> 'owner' AND json_valid(permissions) AND json_array_length(permissions) >= 15
+     AND NOT EXISTS (SELECT 1 FROM json_each(users.permissions) WHERE value = 'content.approve');
+  `,
+  // v20 — müşteri portalı: marka başına kalıcı, isteğe bağlı şifreli bağlantı; portal oturumları
+  // ve müşteriyle ekibin gönderi altındaki yazışması (ekibin iç yorumlarından ayrı).
+  `
+  CREATE TABLE portals (
+    id TEXT PRIMARY KEY,
+    brand_id TEXT NOT NULL UNIQUE REFERENCES entities(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,
+    password_hash TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_seen_at TEXT
+  );
+  CREATE TABLE portal_sessions (
+    key_hash TEXT PRIMARY KEY,
+    portal_id TEXT NOT NULL REFERENCES portals(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  );
+  CREATE TABLE client_comments (
+    id TEXT PRIMARY KEY,
+    post_id TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    author_name TEXT NOT NULL DEFAULT '',
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX client_comments_post ON client_comments(post_id, created_at);
+  `,
+  // v21 — montajlar için takımın müzik kitaplığı (dosyalar medya klasöründe, music/ altında).
+  `
+  CREATE TABLE music (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    file TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    duration REAL NOT NULL DEFAULT 0,
+    user_id TEXT,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT
+  );
+  `,
 ];
 
 function handle(): DatabaseSync {

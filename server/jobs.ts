@@ -1,3 +1,5 @@
+import { canTranscribe } from './media/speech.ts';
+import { musicFile } from './repo/music.ts';
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -260,6 +262,15 @@ export function createMontageJob(spec: MontageSpec): Job {
   const height = clampEdge(spec.height) || 1920;
   const voiceover = spec.voiceover?.text.trim() ? { ...spec.voiceover, text: spec.voiceover.text.trim().slice(0, 4000) } : undefined;
   if (voiceover && voiceover.provider !== 'local') assertBudget();
+  const subtitles = !!spec.subtitles;
+  if (subtitles && !voiceover) {
+    if (!canTranscribe()) throw new ProviderError('Videodaki konuşmadan altyazı için OpenAI anahtarı gerekir. Seslendirme metni yazarsanız altyazı ondan çıkar.');
+    assertBudget();
+  }
+  const style = spec.style === 'fast' || spec.style === 'story' ? spec.style : 'plain';
+  const hook = typeof spec.hook === 'string' ? spec.hook.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  const musicId = spec.musicId || null;
+  if (musicId && !musicFile(musicId)) throw new ProviderError('Seçilen müzik bulunamadı; kitaplıktan kaldırılmış olabilir.');
   const input: JobInput = {
     op: 'montage',
     prompt: (spec.title ?? '').trim() || 'Montaj',
@@ -267,7 +278,7 @@ export function createMontageJob(spec: MontageSpec): Job {
     count: 1,
     refs: [],
     entityIds: spec.outroBrandId ? [spec.outroBrandId] : [],
-    montage: { ...spec, assetIds, width, height, voiceover, subtitles: !!spec.subtitles && !!voiceover },
+    montage: { ...spec, assetIds, width, height, voiceover, subtitles, style, hook: hook || undefined, musicId },
   };
   return queue({ type: 'video', provider: 'local', model: 'ffmpeg', modelLabel: 'Montaj', input });
 }

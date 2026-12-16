@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { cx } from '../lib/format.ts';
 import { useUI } from '../lib/store.ts';
 
@@ -25,10 +25,15 @@ interface DialogProps {
 
 export function Dialog({ open, onClose, title, description, footer, size = 'md', bare, className, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  // İçerik, pencere showModal() ile açıldıktan sonra yerleşir. Kapalı <dialog> içindeki öğeler
+  // odak alamadığı için React'in autoFocus'u aksi hâlde boşa gider ve tarayıcı odağı ilk
+  // düğmeye (Kapat) verirdi.
+  const [ready, setReady] = useState(false);
 
   // Kapanınca odak, pencereyi açan öğeye döner. Pencere kapanırken DOM'dan kaldırıldığı için
   // tarayıcı bunu kendiliğinden yapamaz; klavye kullanan kişi sayfanın başına düşmesin.
-  useEffect(() => {
+  // Açan öğe, odak pencereye geçmeden önce okunur (bu yüzden layout etkisi).
+  useLayoutEffect(() => {
     if (!open) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     return () => {
@@ -36,11 +41,14 @@ export function Dialog({ open, onClose, title, description, footer, size = 'md',
     };
   }, [open]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!open) {
+      setReady(false);
+      return;
+    }
     const dialog = ref.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
+    if (dialog && !dialog.open) dialog.showModal();
+    setReady(true);
   }, [open]);
 
   if (!open) return null;
@@ -55,12 +63,12 @@ export function Dialog({ open, onClose, title, description, footer, size = 'md',
         if (event.target === ref.current) onClose();
       }}
       className={cx(
-        'pop m-auto animate-rise overflow-hidden bg-surface p-0 backdrop:bg-black/45',
+        'pop m-auto animate-rise overflow-hidden bg-surface p-0 outline-none backdrop:bg-black/45',
         !bare && SIZES[size],
         className,
       )}
     >
-      {bare ? (
+      {!ready ? null : bare ? (
         children
       ) : (
         <div className="flex max-h-[min(86dvh,52rem)] flex-col">

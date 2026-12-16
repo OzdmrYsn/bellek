@@ -31,6 +31,8 @@ import { collectionsRouter } from './routes/collections.ts';
 import { templatesRouter } from './routes/templates.ts';
 import { pruneNotifications, startDueScheduler } from './notifications.ts';
 import { accountRouter, avatarRouter, publicAuthRouter } from './routes/auth.ts';
+import { clientCommentsRouter, portalAdminRouter, publicPortalRouter } from './routes/portal.ts';
+import { musicRouter } from './routes/music.ts';
 import { authenticate, need } from './middleware/auth.ts';
 import { countUsers } from './repo/teams.ts';
 import { UploadError, clearTmp, hashSource } from './storage.ts';
@@ -56,9 +58,9 @@ const loopback = LOOPBACK;
  * Oturum gerektiren her şey alan adı denetiminde kalır.
  */
 function tokenPage(req: Request): boolean {
-  if (req.path.startsWith('/api/review/') || req.path.startsWith('/api/calendar/abonelik/')) return true;
+  if (req.path.startsWith('/api/review/') || req.path.startsWith('/api/calendar/abonelik/') || req.path.startsWith('/api/portal/')) return true;
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
-  return req.path.startsWith('/onay/') || req.path.startsWith('/assets/');
+  return req.path.startsWith('/onay/') || req.path.startsWith('/portal/') || req.path.startsWith('/assets/');
 }
 
 app.use((req, res, next) => {
@@ -87,6 +89,8 @@ app.use(express.json({ limit: '25mb' }));
 
 // Onay bağlantıları hesap istemez: belirteç tek bir gönderiye erişim verir, başka hiçbir şeye.
 app.use('/api/review', reviewRouter);
+// Müşteri portalı da hesap istemez: bağlantı yalnızca bir markanın paylaşılan gönderilerini açar.
+app.use('/api/portal', publicPortalRouter);
 // Takvim aboneliği de hesapsızdır: takvim uygulamaları çerez taşımaz, belirteç yalnızca bu takvimi açar.
 app.use('/api/calendar/abonelik', publicCalendarRouter);
 
@@ -111,6 +115,9 @@ app.use('/api/conversations', conversationRouter);
 app.use('/api/messages', messageRouter);
 app.use('/api/jobs', jobRouter);
 app.use('/api/generate', generateRouter);
+app.use('/api/posts/:id/client-comments', clientCommentsRouter);
+app.use('/api/portals', portalAdminRouter);
+app.use('/api/music', musicRouter);
 app.use('/api/posts', postRouter);
 app.use('/api/campaigns', campaignRouter);
 app.use('/api/designs', designRouter);

@@ -1,8 +1,9 @@
 import {
-  ArrowLeft, BookOpen, Check, FileArchive, FolderOpen, MoreHorizontal, Pin, PinOff, Sparkles, Star, Trash2, Upload, X,
+  ArrowLeft, BookOpen, Check, FileArchive, FileBarChart, FolderOpen, MoreHorizontal, Pin, PinOff, Share2, Sparkles, Star, Trash2, Upload, Users, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import { PortalDialog } from './PortalDialog.tsx';
 import { normalizeHandle } from '../../shared/handles.ts';
 import { entityTypeLabel } from '../../shared/platforms.ts';
 import type { EntityAsset, EntityAssetRole, EntityDetail } from '../../shared/types.ts';
@@ -216,6 +217,8 @@ export function EntityPage() {
   const canDelete = useCan('memory.delete');
   const editable = useCan('memory.edit');
   const canGenerate = useCan('studio.generate');
+  const canPortal = useCan('content.edit');
+  const [portalOpen, setPortalOpen] = useState(false);
   const query = useEntity(id);
   const entity = query.data;
   const setPrefill = useUI((s) => s.setPrefill);
@@ -327,9 +330,18 @@ export function EntityPage() {
           </div>
           <div className="flex items-center gap-1.5">
             {isBrand && (
-              <Link to={`/hafiza/${entity.id}/kilavuz`} className="btn btn-outline" title="Marka kitini yazdırılabilir tek sayfada görün">
-                <BookOpen /> Kılavuz
-              </Link>
+              <Menu
+                trigger={(props) => (
+                  <button type="button" className="btn btn-outline" {...props}>
+                    <Share2 /> Müşteriyle paylaş
+                  </button>
+                )}
+                items={[
+                  { label: 'Marka kılavuzu', icon: <BookOpen />, onSelect: () => navigate(`/hafiza/${entity.id}/kilavuz`) },
+                  { label: 'Aylık rapor', icon: <FileBarChart />, onSelect: () => navigate(`/hafiza/${entity.id}/rapor`) },
+                  { label: 'Müşteri portalı…', icon: <Users />, onSelect: () => setPortalOpen(true) },
+                ]}
+              />
             )}
             {canGenerate && (
               <button
@@ -493,6 +505,7 @@ export function EntityPage() {
           <p className="text-lg font-semibold text-accent-text">{entity.name} referanslarına eklemek için bırakın</p>
         </div>
       )}
+      {isBrand && <PortalDialog entity={entity} open={portalOpen} onClose={() => setPortalOpen(false)} canEdit={canPortal} />}
     </div>
   );
 }

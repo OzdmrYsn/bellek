@@ -1,6 +1,6 @@
 import {
-  AlertTriangle, ArrowLeft, BookmarkPlus, Check, CircleX, Copy, Download, FolderOpen, Hash, History, ImagePlus, LayoutTemplate, MoreHorizontal,
-  Sparkles, Trash2, Wand2, X,
+  AlertTriangle, ArrowLeft, BookmarkPlus, Check, CircleX, Copy, Download, FolderOpen, Hash, History, ImagePlus, Languages, LayoutTemplate,
+  MoreHorizontal, Sparkles, Trash2, Wand2, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -23,6 +23,8 @@ import { Menu } from '../ui/Popover.tsx';
 import { BrandCheckPanel } from './BrandCheckPanel.tsx';
 import { PostComments } from './PostComments.tsx';
 import { DuplicateDialog } from './DuplicateDialog.tsx';
+import { TranslateDialog, type PostTranslation } from './TranslateDialog.tsx';
+import { ApprovalSection } from './Approval.tsx';
 import { SaveTemplateDialog } from './Templates.tsx';
 import { RevisionsDialog } from './PostRevisions.tsx';
 import { AltTextSection } from './AltText.tsx';
@@ -112,6 +114,7 @@ const TARGET_ID: Record<ReadinessTarget, string> = {
   alt: 'alt-metin-baslik',
   date: 'gonderi-tarihi',
   review: 'gonderi-onay',
+  approval: 'gonderi-ekip-onayi',
 };
 
 function goToTarget(target: ReadinessTarget): void {
@@ -231,6 +234,7 @@ export function PostEditorPage() {
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [aiBusy, setAiBusy] = useState<string | null>(null);
   const [adapting, setAdapting] = useState(false);
+  const [translating, setTranslating] = useState(false);
   const [templating, setTemplating] = useState(false);
   const [history, setHistory] = useState(false);
   const loaded = useRef<string | null>(null);
@@ -466,7 +470,7 @@ export function PostEditorPage() {
   const total = composedText(caption, tagList).length;
   const hasText = app.models.some((m) => m.model.kind === 'text');
   const over = total > platform.captionLimit;
-  const readiness = checkReadiness({ ...post, caption, hashtags: tagList });
+  const readiness = checkReadiness({ ...post, caption, hashtags: tagList, requireApproval: app.settings.workflow.internalApproval });
   const readinessSummary = summarizeReadiness(readiness);
   const showResults = post.status === 'published' || Object.keys(post.data.metrics ?? {}).length > 0;
   const canEdit = can(app.me, 'content.edit');
@@ -516,6 +520,33 @@ export function PostEditorPage() {
     await flush();
     const fresh = queryClient.getQueryData<Post>(keys.post(post.id)) ?? post;
     await generatePostImage(fresh);
+  };
+
+  /** Çeviri bu gönderinin yerine yazılır: yapay zekâ sürümü olarak kaydedilir, geri alınabilir. */
+  const applyTranslation = async (translation: PostTranslation, label: string) => {
+    const before = { title, caption, hashtags };
+    const tags = translation.hashtags.join(' ');
+    setTitle(translation.title);
+    setCaption(translation.caption);
+    setHashtags(tags);
+    await flush();
+    settle('title');
+    settle('caption');
+    settle('hashtags');
+    const data: Record<string, unknown> = {};
+    if (translation.headline !== undefined) data.headline = translation.headline;
+    if (translation.subline !== undefined) data.subline = translation.subline;
+    if (translation.slides) data.slides = translation.slides;
+    await patchNow({ title: translation.title, caption: translation.caption, hashtags: tags, textSource: 'ai', ...(Object.keys(data).length ? { data } : {}) });
+    toast(`Gönderi ${label.toLocaleLowerCase('tr-TR')} diline çevrildi.`, 'ok', {
+      label: 'Geri al',
+      run: () => {
+        setTitle(before.title);
+        setCaption(before.caption);
+        setHashtags(before.hashtags);
+        queue({ title: before.title, caption: before.caption, hashtags: before.hashtags });
+      },
+    });
   };
 
   const duplicate = async () => {
@@ -570,6 +601,7 @@ export function PostEditorPage() {
           items={[
             { label: 'Çoğalt', icon: <Copy />, onSelect: () => void duplicate(), hidden: !canEdit },
             { label: 'Başka platforma uyarla…', icon: <Wand2 />, onSelect: () => setAdapting(true), hidden: !canEdit },
+            { label: 'Başka dile çevir…', icon: <Languages />, onSelect: () => setTranslating(true), hidden: !canAi || !hasText },
             // Şablon sunucudaki kopyadan alınır; bekleyen son düzenlemeler önce kaydedilir.
             { label: 'Şablon olarak kaydet…', icon: <BookmarkPlus />, onSelect: () => void flush().then(() => setTemplating(true)), hidden: !canEdit },
             // Geçmiş sunucudan okunur; bekleyen son yazılanlar önce kaydedilir ki en yeni sürüm görünsün.
@@ -820,7 +852,9 @@ export function PostEditorPage() {
 
             {showResults && <ResultsSection post={post} queue={queue} flush={flush} hasText={hasText} />}
 
-            <ReviewSection post={post} local={app.app.local} flush={flush} />
+            <ApprovalSection post={post} flush={flush} required={app.settings.workflow.internalApproval} />
+
+            <ReviewSection post={post} local={app.app.local} flush={flush} blocked={app.settings.workflow.internalApproval && post.approval?.status !== 'approved'} />
 
             <Field label="Ekip notu">
               <textarea
@@ -839,6 +873,14 @@ export function PostEditorPage() {
             <PostComments postId={post.id} />
           </div>
           <DuplicateDialog post={post} open={adapting} onClose={() => setAdapting(false)} canAdapt={canAi && hasText} />
+          <TranslateDialog
+            post={post}
+            draft={{ title, caption, hashtags }}
+            open={translating}
+            onClose={() => setTranslating(false)}
+            flush={() => flush()}
+            onApply={applyTranslation}
+          />
           <SaveTemplateDialog post={post} open={templating} onClose={() => setTemplating(false)} />
           <RevisionsDialog
             post={post}

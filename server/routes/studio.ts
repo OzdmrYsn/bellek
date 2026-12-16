@@ -8,6 +8,7 @@ import type { Job, MessageOptions, MontageSpec, Post } from '../../shared/types.
 import { regenerateTurn, startTurn, stopTurn } from '../ai/orchestrator.ts';
 import {
   brandCheck, createCampaignPack, duplicatePost, enhancePrompt, type DuplicateInput, generatePostImage, planPosts, postInsights, rewriteCaption, suggestHashtags,
+  translatePost, translateToCopy, type TranslationDraft,
   writeSlides, type CampaignInput, type PlanInput,
   suggestAltText,
 } from '../ai/tasks.ts';
@@ -18,16 +19,14 @@ import {
   updateConversation,
 } from '../repo/chat.ts';
 import {
-  assertAssignable, assignPost, campaignItemView, campaignReviewLink, campaignReviewToken, campaignReviewView, closeCampaignReview, closeReview, openCampaignReview, createDesign, createPost, decideReview, deleteDesign, deletePost, getCampaign, getDesign, getPost, getPosts,
-  listCampaigns, listDesigns, listPosts, openReview, renameCampaign, reviewAsset, reviewPostId, reviewView, updateDesign,
-  updatePost, type DesignInput, type PostInput,
+  assertAssignable, assignPost, campaignItemView, campaignReviewLink, campaignReviewToken, campaignReviewView, closeCampaignReview, closeReview, openCampaignReview, createDesign, createPost, decideReview, deleteDesign, deletePost, getCampaign, getDesign, getPost, getPosts, listCampaigns, listDesigns, listPosts, openReview, renameCampaign, reviewAsset, reviewPostId, reviewView, updateDesign, updatePost, type DesignInput, type PostInput, decideApproval, requestApproval, withdrawApproval,
 } from '../repo/content.ts';
 import { Invalid, NotFound, getEntity } from '../repo/entities.ts';
 import { exportPostsCsv, importPostsCsv } from '../postsCsv.ts';
 import { getAssetRow } from '../storage.ts';
 import { cleanAltText, query } from './library.ts';
 import { triggerIntegrationEvent } from '../integrations.ts';
-import { notify, notifyAssigned, notifyComment, notifyReview } from '../notifications.ts';
+import { notify, notifyApproval, notifyApprovalRequest, notifyAssigned, notifyComment, notifyReview } from '../notifications.ts';
 import { addComment, editComment, getComment, listComments, removeComment } from '../repo/comments.ts';
 import { getRevision, listRevisions, type PostText } from '../repo/revisions.ts';
 import { assertConversation, conversationAccess, conversationOfMessage, conversationOwnerFilter } from '../access.ts';
@@ -227,6 +226,9 @@ generateRouter.post('/montage', need('studio.generate'), (req, res) => {
       subtitles: !!body.subtitles,
       outroBrandId: body.outroBrandId || undefined,
       title: body.title,
+      style: body.style,
+      hook: typeof body.hook === 'string' ? body.hook : undefined,
+      musicId: typeof body.musicId === 'string' && body.musicId ? body.musicId : null,
     }),
   );
 });
@@ -283,7 +285,7 @@ postRouter.post('/import', need('content.edit'), (req, res) => {
   res.json(result);
 });
 
-const BULK_ACTIONS = ['status', 'brand', 'shift', 'delete', 'assign'] as const;
+const BULK_ACTIONS = ['status', 'brand', 'shift', 'delete', 'assign', 'approve'] as const;
 const BULK_LIMIT = 1000;
 
 /**
@@ -294,7 +296,7 @@ postRouter.post('/bulk', (req, res) => {
   const body = (req.body ?? {}) as { ids?: unknown; action?: unknown; status?: unknown; brandId?: unknown; days?: unknown; assigneeId?: unknown };
   const action = BULK_ACTIONS.find((item) => item === body.action);
   if (!action) throw new Invalid('Bilinmeyen toplu işlem.');
-  assertCan(req, action === 'delete' ? 'content.delete' : 'content.edit');
+  assertCan(req, action === 'delete' ? 'content.delete' : action === 'approve' ? 'content.approve' : 'content.edit');
   const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((id): id is string => typeof id === 'string'))] : [];
   if (!ids.length) throw new Invalid('Önce gönderi seçin.');
   // Sessizce kesmek yerine reddet: “800 gönderi silinsin mi?” deyip 500'ünü silmek yanıltıcı olur.
@@ -328,6 +330,7 @@ postRouter.post('/bulk', (req, res) => {
       if (action === 'status') return updatePost(post.id, { status });
       if (action === 'brand') return updatePost(post.id, { brandId });
       if (action === 'assign') return assignPost(post.id, assignee);
+      if (action === 'approve') return post.approval?.status === 'approved' ? post : decideApproval(post.id, 'approved');
       if (!post.scheduledAt) return post;
       // Takvim günüyle kaydır: yaz saati geçişinde de saat aynı kalır (sunucu kullanıcının bilgisayarında, yerel saatle çalışır).
       const moved = new Date(post.scheduledAt);
@@ -336,6 +339,11 @@ postRouter.post('/bulk', (req, res) => {
     }),
   );
   const actor = actorOf(req);
+  if (action === 'approve') {
+    const decided = posts.filter((post) => post.approval?.status !== 'approved');
+    if (decided.length) logActivity(actor, 'content.approve', `${decided.length} gönderiyi toplu olarak onayladı.`);
+    for (const post of decided) notifyApproval(post.id, 'approved', actor, '');
+  }
   if (action === 'delete') {
     logActivity(actor, 'content.delete', `${posts.length} gönderiyi toplu olarak sildi.`);
     for (const post of posts) void triggerIntegrationEvent('post.deleted', { postId: post.id, post });
@@ -452,6 +460,23 @@ postRouter.post('/:id/caption', need('content.edit', 'studio.generate'), async (
   res.json({ caption: await rewriteCaption(req.params.id, body.instruction ?? '', body.draft) });
 });
 
+/**
+ * Gönderiyi başka dile çevirir. `copy`: çeviri aynı medyayla yeni bir taslak olur; yoksa
+ * çeviri yalnızca döner, düzenleyici uygular (sürüm geçmişine yapay zekâ olarak düşer).
+ */
+postRouter.post('/:id/translate', need('content.edit', 'studio.generate'), async (req, res) => {
+  const body = (req.body ?? {}) as { language?: unknown; copy?: unknown; draft?: TranslationDraft };
+  const draft: TranslationDraft = {};
+  if (typeof body.draft?.title === 'string') draft.title = body.draft.title.slice(0, 160);
+  if (typeof body.draft?.caption === 'string') draft.caption = body.draft.caption.slice(0, 20000);
+  if (typeof body.draft?.hashtags === 'string' || Array.isArray(body.draft?.hashtags)) draft.hashtags = body.draft.hashtags;
+  if (body.copy === true) {
+    res.status(201).json({ post: await translateToCopy(req.params.id, String(body.language ?? ''), draft) });
+    return;
+  }
+  res.json({ translation: await translatePost(req.params.id, String(body.language ?? ''), draft) });
+});
+
 postRouter.post('/:id/hashtags', need('content.edit', 'studio.generate'), async (req, res) => {
   res.json({ hashtags: await suggestHashtags(req.params.id, (req.body as { draft?: string }).draft) });
 });
@@ -514,6 +539,32 @@ postRouter.post('/:id/brand-check', need('studio.generate'), async (req, res) =>
 postRouter.post('/:id/slides', need('content.edit', 'studio.generate'), async (req, res) => {
   const body = req.body as { count?: number; topic?: string };
   res.json(await writeSlides(req.params.id, Number(body.count) || 5, String(body.topic ?? '')));
+});
+
+// ───────────────────────── Ekip onayı ─────────────────────────
+
+/** Gönderiyi ekip onayına gönderir; onaylayabilen herkese haber gider. */
+postRouter.post('/:id/approval', need('content.edit'), (req, res) => {
+  const note = String((req.body as { note?: unknown })?.note ?? '');
+  const post = requestApproval(req.params.id, note);
+  notifyApprovalRequest(post.id, actorOf(req), note);
+  res.json(post);
+});
+
+/** Onaylayanın kararı: onay ya da düzeltme (düzeltmede not zorunlu). İsteyene haber gider. */
+postRouter.post('/:id/approval/decision', need('content.approve'), (req, res) => {
+  const body = (req.body ?? {}) as { decision?: unknown; note?: unknown };
+  if (body.decision !== 'approved' && body.decision !== 'changes') throw new Invalid('Karar “onay” ya da “düzeltme” olmalı.');
+  const note = String(body.note ?? '');
+  const post = decideApproval(req.params.id, body.decision, note);
+  const actor = actorOf(req);
+  logActivity(actor, 'content.approve', `“${post.title || 'Adsız gönderi'}” için ${body.decision === 'approved' ? 'ekip onayı verdi' : 'düzeltme istedi'}.`);
+  notifyApproval(post.id, body.decision, actor, note);
+  res.json(post);
+});
+
+postRouter.delete('/:id/approval', need('content.edit'), (req, res) => {
+  res.json(withdrawApproval(req.params.id));
 });
 
 postRouter.post('/:id/review', need('content.edit'), (req, res) => {

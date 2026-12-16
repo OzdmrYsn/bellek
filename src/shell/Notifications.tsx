@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Bell, BellRing, CalendarClock, CalendarRange, CheckCheck, CircleCheck, Clapperboard, Gauge, Hourglass, MessageCircle, MessageSquareQuote, MonitorSmartphone, Settings2, ShieldAlert, UserCheck, UserPlus } from 'lucide-react';
+import { AlertTriangle, Bell, BellRing, CalendarClock, CalendarRange, CheckCheck, CircleCheck, Clapperboard, FileBarChart, Gauge, Hourglass, MessageCircle, MessageSquareQuote, MonitorSmartphone, Settings2, ShieldAlert, Stamp, UserCheck, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { AppNotification, NotificationKind, NotificationList } from '../../shared/types.ts';
@@ -17,6 +17,8 @@ export function useNotifications() {
 const ICONS: Record<NotificationKind, typeof Bell> = {
   review: MessageSquareQuote,
   'review.reminder': Hourglass,
+  approval: Stamp,
+  report: FileBarChart,
   'job.failed': AlertTriangle,
   'job.done': Clapperboard,
   budget: Gauge,

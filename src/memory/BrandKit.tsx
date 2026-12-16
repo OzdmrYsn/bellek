@@ -1,4 +1,4 @@
-import { Globe, Pipette, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { AudioLines, Globe, Pipette, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { BrandColor, BrandColorRole, EntityData, EntityDetail } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
@@ -7,6 +7,7 @@ import { attempt, toast } from '../lib/store.ts';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Field, IconButton, Spinner } from '../ui/kit.tsx';
 import { extractPalette } from './palette.ts';
+import { VoiceDialog } from './VoiceDialog.tsx';
 
 const ROLES: { id: BrandColorRole; label: string }[] = [
   { id: 'primary', label: 'Ana' },
@@ -140,6 +141,7 @@ export function BrandKit({ entity }: { entity: EntityDetail }) {
   const [data, setData] = useState<EntityData>(entity.data);
   const [extracting, setExtracting] = useState(false);
   const [siteOpen, setSiteOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [sampling, setSampling] = useState(false);
 
   useEffect(() => setData(entity.data), [entity.data]);
@@ -253,6 +255,9 @@ export function BrandKit({ entity }: { entity: EntityDetail }) {
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExtracting(true)}>
             <Sparkles /> Metinden çıkar
           </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setVoiceOpen(true)}>
+            <AudioLines /> Geçmiş gönderilerden öğren
+          </button>
         </div>
         <div className="grid gap-x-4 gap-y-3.5 sm:grid-cols-2">
           {TEXT_FIELDS.map((field) => (
@@ -320,6 +325,7 @@ export function BrandKit({ entity }: { entity: EntityDetail }) {
       </div>
       <ExtractDialog entity={entity} open={extracting} onClose={() => setExtracting(false)} />
       <SiteDialog entity={entity} open={siteOpen} onClose={() => setSiteOpen(false)} />
+      <VoiceDialog entity={entity} open={voiceOpen} onClose={() => setVoiceOpen(false)} />
     </div>
   );
 }

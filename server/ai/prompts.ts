@@ -163,6 +163,16 @@ export const SLIDES_PROMPT = `TASK:slides
 Write a carousel post for the team: a sequence of slides people swipe through. The first slide is the hook (a headline that earns the swipe), the middle slides each carry one idea, the last slide is the call to action. Headlines are at most seven words; body text is one or two short sentences, or empty on the cover. Write in the brand's language and voice.
 Reply with a JSON array only: [{"headline": string, "body": string}, ...] with exactly the number of slides requested.`;
 
+export const TRANSLATE_PROMPT = `TASK:translate
+Translate this social media post for the same brand into the target language. Keep the meaning, facts, tone of voice, emoji, line breaks, @mentions, names, product names and prices; write it the way a native copywriter would, not word by word. Stay within the platform's caption limit.
+Hashtags: use hashtags people actually search in the target language (one word, no spaces); keep the brand's own and signature hashtags unchanged.
+Reply with a single JSON object and nothing else: {"title": string, "caption": string, "hashtags": [string], "headline": string | null, "subline": string | null, "slides": [{"headline": string, "body": string}] | null}. Return null for parts that were not given; keep the same number of slides.`;
+
+export const VOICE_PROMPT = `TASK:voice
+Below are real posts this brand has published. Work out its voice the way a senior copywriter would brief a new writer: how it addresses people (sen or siz), sentence length and rhythm, formality, humour, recurring openings and calls to action, the words it favours and avoids, how it uses emoji, line breaks and hashtags. Base every point on the posts; do not invent and do not praise.
+Reply with a single JSON object and nothing else, every value written in Turkish:
+{"tone": two or three sentences describing the voice, "dos": up to five short rules the posts consistently follow, one per line, "donts": up to five short rules for what the posts consistently avoid, one per line, "notes": up to four specific, reusable observations (recurring phrases, formats, sign-offs), each one sentence}`;
+
 export const INSIGHTS_PROMPT = `TASK:insights
 Below are published posts with their results. Work out what actually performed for this brand and why: topics, formats, hooks, tone, length, timing. Compare the strong posts against the weak ones; do not restate numbers. Give three to six lessons that are specific enough to change how the next post is written, in Turkish, each one sentence.
 Reply with a JSON array only: [{"content": string, "category": "preference" | "rule" | "style" | "fact"}]. If the data is too thin to support a lesson, return fewer; with fewer than three posts return [].`;

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { canTranscribe } from '../media/speech.ts';
 import { spawn } from 'node:child_process';
 import { can, type Permission } from '../../shared/permissions.ts';
 import type { Bootstrap, ModelConfig, ModelKind, Settings, TrashItem } from '../../shared/types.ts';
@@ -39,6 +40,7 @@ function bootstrap(actor: Actor): Bootstrap {
       // Onay bağlantıları yalnızca sunucu ağa açıksa başkalarınca açılabilir.
       local: HOST === '127.0.0.1' || HOST === 'localhost',
       fal: !!listProviders().find((p) => p.id === 'fal' && p.enabled && p.hasKey),
+      transcribe: canTranscribe(),
     },
     settings: getSettings(),
     // Model seçici herkese gerekir; sağlayıcılar ve anahtar ipuçları yalnızca yetkiliye gider.

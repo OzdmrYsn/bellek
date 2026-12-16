@@ -105,6 +105,37 @@ export async function subtitleFrame(lines: string[], width: number, height: numb
   return sharp(Buffer.from(svg)).png().toBuffer();
 }
 
+/**
+ * Açılış yazısı: videonun ilk saniyelerinde, üst üçte birde büyük ve kalın harflerle duran
+ * kısa bir başlık. Altına yumuşak bir karartma düşer ki her görüntüde okunsun.
+ */
+export async function hookFrame(text: string, width: number, height: number): Promise<Buffer> {
+  const words = text.replace(/\s+/g, ' ').trim().toLocaleUpperCase('tr-TR').split(' ');
+  const size = Math.round(Math.min(width, height) * 0.085);
+  const maxChars = Math.max(8, Math.floor((width * 0.84) / (size * 0.6)));
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (next.length > maxChars && line) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  const shown = lines.slice(0, 4);
+  const lineHeight = Math.round(size * 1.08);
+  const top = Math.round(height * 0.2);
+  const text_ = shown
+    .map((item, index) => `<text x="${width / 2}" y="${top + lineHeight * (index + 1)}" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-weight="800" font-size="${size}" fill="#FFFFFF" letter-spacing="${-size * 0.01}">${escapeXml(item)}</text>`)
+    .join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.55"/><stop offset="0.55" stop-color="#000" stop-opacity="0"/></linearGradient></defs>
+    <rect width="${width}" height="${height}" fill="url(#g)"/>${text_}
+  </svg>`;
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
+
 /** Marka zemini üzerinde ortalanmış logo: videonun kapanış karesi. */
 export async function outroFrame(logo: Buffer | null, background: string, title: string, width: number, height: number): Promise<Buffer> {
   const canvas = sharp({ create: { width, height, channels: 3, background: /^#[0-9a-f]{6}$/i.test(background) ? background : '#111111' } });

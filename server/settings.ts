@@ -38,6 +38,7 @@ export function writeCache(key: string, value: unknown): void {
 }
 
 const DEFAULT_SETTINGS: Settings = {
+  workflow: { internalApproval: false },
   defaults: { text: null, utility: null, image: null, video: null },
   backup: { intervalHours: 6, keep: 30, mirrorDir: '' },
   generation: { aspect: '4:5', count: 2, refsPerEntity: 3, enhance: true, autoMemory: true, videoDuration: 8 },
@@ -49,6 +50,7 @@ const DEFAULT_SETTINGS: Settings = {
 export function getSettings(): Settings {
   const stored = readSetting<Partial<Settings>>('app', {});
   return {
+    workflow: { internalApproval: stored.workflow?.internalApproval === true },
     defaults: { ...DEFAULT_SETTINGS.defaults, ...stored.defaults },
     backup: { ...DEFAULT_SETTINGS.backup, ...stored.backup },
     generation: { ...DEFAULT_SETTINGS.generation, ...stored.generation },
@@ -80,6 +82,7 @@ function cleanBudget(budget: BudgetSettings): BudgetSettings {
 export function updateSettings(patch: Partial<Settings>): Settings {
   const current = getSettings();
   const next: Settings = {
+    workflow: { internalApproval: patch.workflow?.internalApproval !== undefined ? patch.workflow.internalApproval === true : current.workflow.internalApproval },
     defaults: { ...current.defaults, ...patch.defaults },
     backup: { ...current.backup, ...patch.backup },
     generation: { ...current.generation, ...patch.generation },

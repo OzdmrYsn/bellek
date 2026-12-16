@@ -21,7 +21,7 @@ function isPrivate(address: string): boolean {
 }
 
 /** Yalnızca genel internetteki http(s) adreslerine izin verir; iç ağ ve yerel adresler reddedilir. */
-async function assertPublic(url: URL): Promise<void> {
+export async function assertPublic(url: URL): Promise<void> {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Invalid('Adres http:// ya da https:// ile başlamalı.');
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) throw new Invalid('Yerel adresler okunamaz.');

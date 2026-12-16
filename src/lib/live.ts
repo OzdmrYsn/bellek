@@ -158,6 +158,7 @@ function handle(event: ServerEvent): void {
       // Açık gönderi editörü başkasının değişikliğini buradan öğrenir (bkz. PostEditor).
       window.dispatchEvent(new CustomEvent<PostChange>(POST_CHANGE, { detail: { post: event.post, by: event.by ?? null, tab: event.tab ?? null } }));
       void queryClient.invalidateQueries({ queryKey: keys.revisions(event.post.id) });
+      void queryClient.invalidateQueries({ queryKey: ['client-comments', event.post.id] });
       void queryClient.invalidateQueries({ queryKey: ['unused'] });
       void queryClient.invalidateQueries({ queryKey: ['posts'] });
       const { conversationId } = event.post;
