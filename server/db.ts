@@ -494,6 +494,41 @@ const MIGRATIONS: string[] = [
     deleted_at TEXT
   );
   `,
+  // v22 — rakip takibi: markanın izlediği Instagram hesapları, gönderileri ve günlük takipçi sayısı.
+  `
+  CREATE TABLE competitors (
+    id TEXT PRIMARY KEY,
+    brand_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    followers INTEGER,
+    avatar BLOB,
+    error TEXT,
+    checked_at TEXT,
+    tried_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (brand_id, username)
+  );
+  CREATE TABLE competitor_posts (
+    competitor_id TEXT NOT NULL REFERENCES competitors(id) ON DELETE CASCADE,
+    media_id TEXT NOT NULL,
+    caption TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    url TEXT NOT NULL DEFAULT '',
+    posted_at TEXT NOT NULL,
+    likes INTEGER,
+    comments INTEGER,
+    thumb BLOB,
+    PRIMARY KEY (competitor_id, media_id)
+  );
+  CREATE INDEX competitor_posts_date ON competitor_posts(posted_at);
+  CREATE TABLE competitor_stats (
+    competitor_id TEXT NOT NULL REFERENCES competitors(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    followers INTEGER NOT NULL,
+    PRIMARY KEY (competitor_id, day)
+  );
+  `,
 ];
 
 function handle(): DatabaseSync {

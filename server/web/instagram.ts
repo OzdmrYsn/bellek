@@ -30,7 +30,7 @@ interface GraphFailure {
   error_subcode?: number;
 }
 
-class GraphError extends Invalid {
+export class GraphError extends Invalid {
   constructor(readonly detail: GraphFailure) {
     super(graphMessage(detail));
   }
@@ -149,7 +149,7 @@ export function instagramUsername(input: string): string {
   return text;
 }
 
-interface GraphMedia {
+export interface GraphMedia {
   id: string;
   caption?: string;
   media_type?: 'IMAGE' | 'VIDEO' | 'CAROUSEL_ALBUM';
@@ -163,7 +163,7 @@ interface GraphMedia {
   children?: { data?: { media_type?: string; media_url?: string; thumbnail_url?: string }[] };
 }
 
-interface GraphProfile {
+export interface GraphProfile {
   username?: string;
   name?: string;
   biography?: string;
@@ -178,7 +178,7 @@ const PROFILE_FIELDS = 'username,name,biography,website,followers_count,media_co
 const FULL_MEDIA = 'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count,children{media_type,media_url,thumbnail_url}';
 const BASIC_MEDIA = 'id,caption,media_type,media_url,permalink,timestamp,like_count,comments_count';
 
-async function discover(username: string, limit: number): Promise<{ profile: GraphProfile; media: GraphMedia[] }> {
+export async function discover(username: string, limit: number): Promise<{ profile: GraphProfile; media: GraphMedia[] }> {
   return withAccount(async (id, token) => {
     let mediaFields = FULL_MEDIA;
     let profile: GraphProfile | null = null;
@@ -252,6 +252,16 @@ async function fetchAsset(url: string, video: boolean, filename: string, title: 
   try {
     const asset = await ingest({ filePath: got.file, filename, source: 'upload', title, userId });
     return asset.id;
+  } finally {
+    await fsp.rm(got.file, { force: true });
+  }
+}
+
+/** Instagram'daki bir görseli belleğe indirir (rakip küçük resimleri; kütüphaneye girmez). */
+export async function fetchPicture(url: string): Promise<Buffer> {
+  const got = await download(url, MAX_IMAGE, GRAPH_ORIGIN);
+  try {
+    return await fsp.readFile(got.file);
   } finally {
     await fsp.rm(got.file, { force: true });
   }

@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { DriveStatus, DriveUpload } from '../../shared/types.ts';
 import { Invalid } from '../repo/entities.ts';
 import { getSecret, secretHint, setSecret } from '../secrets.ts';
@@ -144,8 +147,23 @@ async function bearer(): Promise<string> {
   return accessToken.value;
 }
 
+/** Ağ hatasını anlaşılır bir iletiye çevirir. */
+async function reach(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new Invalid('Google Drive’a ulaşılamadı. İnternet bağlantısını kontrol edin.');
+  }
+}
+
+async function failure(response: Response, fallback: string): Promise<Invalid> {
+  const body = (await response.json().catch(() => ({}))) as { error?: { message?: string; errors?: { reason?: string }[] } };
+  if (body.error?.errors?.some((item) => item.reason === 'storageQuotaExceeded')) return new Invalid('Google Drive’da yer kalmadı.');
+  return new Invalid(`${fallback} (${body.error?.message || response.status}).`);
+}
+
 async function driveFetch<T>(pathAndQuery: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API}${pathAndQuery}`, {
+  const response = await reach(`${API}${pathAndQuery}`, {
     ...init,
     headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${await bearer()}` },
     signal: AbortSignal.timeout(60000),
@@ -165,7 +183,7 @@ function quote(value: string): string {
  * "Acme Kahve / Aralık" gibi bir yolu Drive'da iç içe klasörler olarak bulur ya da açar.
  * Bellek yalnızca kendi açtığı klasörleri görür; aynı adlı başka bir klasöre dokunmaz.
  */
-async function ensureFolder(folderPath: string): Promise<{ id: string; webViewLink: string }> {
+export async function ensureFolder(folderPath: string): Promise<{ id: string; webViewLink: string }> {
   const parts = folderPath.split('/').filter((part) => part.trim()).map(safeName).slice(0, 5);
   if (!parts.length) parts.push('Bellek');
   let parent = 'root';
@@ -188,9 +206,9 @@ async function ensureFolder(folderPath: string): Promise<{ id: string; webViewLi
 }
 
 /** Sürdürülebilir yükleme: dosya 8 MB'lık parçalarla gider, büyük videolar belleği doldurmaz. */
-async function uploadFile(file: string, name: string, mime: string, folderId: string): Promise<void> {
+export async function uploadFile(file: string, name: string, mime: string, folderId: string): Promise<void> {
   const size = (await fsp.stat(file)).size;
-  const start = await fetch(`${API}/upload/drive/v3/files?uploadType=resumable&fields=id`, {
+  const start = await reach(`${API}/upload/drive/v3/files?uploadType=resumable&fields=id`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${await bearer()}`,
@@ -202,7 +220,7 @@ async function uploadFile(file: string, name: string, mime: string, folderId: st
     signal: AbortSignal.timeout(30000),
   });
   const location = start.headers.get('location');
-  if (!start.ok || !location) throw new Invalid(`Drive yüklemeyi başlatmadı (${start.status}).`);
+  if (!start.ok || !location) throw await failure(start, 'Drive yüklemeyi başlatmadı');
   const handle = await fsp.open(file, 'r');
   try {
     let offset = 0;
@@ -210,7 +228,7 @@ async function uploadFile(file: string, name: string, mime: string, folderId: st
       const length = Math.min(CHUNK, size - offset);
       const chunk = Buffer.alloc(length);
       await handle.read(chunk, 0, length, offset);
-      const response = await fetch(location, {
+      const response = await reach(location, {
         method: 'PUT',
         headers: { 'Content-Range': size ? `bytes ${offset}-${offset + length - 1}/${size}` : 'bytes */0' },
         body: chunk,
@@ -221,12 +239,57 @@ async function uploadFile(file: string, name: string, mime: string, folderId: st
         offset = range ? Number(range.split('-')[1]) + 1 : offset + length;
         continue;
       }
-      if (!response.ok) throw new Invalid(`Drive dosyayı kabul etmedi (${response.status}).`);
+      if (!response.ok) throw await failure(response, 'Drive dosyayı kabul etmedi');
       return;
     } while (offset < size);
   } finally {
     await handle.close();
   }
+}
+
+/** Klasördeki dosyaların tümü (sayfa sayfa okunur). */
+export async function listDriveFolder(folderId: string): Promise<{ id: string; name: string; size: number }[]> {
+  const out: { id: string; name: string; size: number }[] = [];
+  let pageToken = '';
+  do {
+    const page = await driveFetch<{ files?: { id: string; name: string; size?: string }[]; nextPageToken?: string }>(
+      `/drive/v3/files?${new URLSearchParams({
+        q: `'${folderId}' in parents and trashed=false`,
+        fields: 'nextPageToken,files(id,name,size)',
+        pageSize: '1000',
+        ...(pageToken ? { pageToken } : {}),
+      })}`,
+    );
+    out.push(...(page.files ?? []).map((file) => ({ id: file.id, name: file.name, size: Number(file.size ?? 0) })));
+    pageToken = page.nextPageToken ?? '';
+  } while (pageToken);
+  return out;
+}
+
+export async function deleteDriveFile(id: string): Promise<void> {
+  await driveFetch(`/drive/v3/files/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** Dosyayı akıtarak indirir; içeriğin SHA-256 özetini döndürür. */
+export async function downloadDriveFile(id: string, target: string): Promise<string> {
+  const response = await reach(`${API}/drive/v3/files/${encodeURIComponent(id)}?alt=media`, {
+    headers: { Authorization: `Bearer ${await bearer()}` },
+    signal: AbortSignal.timeout(60 * 60 * 1000),
+  });
+  if (!response.ok || !response.body) throw await failure(response, 'Drive dosyayı vermedi');
+  const hash = crypto.createHash('sha256');
+  const meter = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      hash.update(chunk);
+      done(null, chunk);
+    },
+  });
+  try {
+    await pipeline(Readable.fromWeb(response.body as import('node:stream/web').ReadableStream), meter, fs.createWriteStream(target));
+  } catch {
+    throw new Invalid('Drive’dan indirme yarıda kesildi.');
+  }
+  return hash.digest('hex');
 }
 
 function safeName(name: string): string {

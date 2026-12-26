@@ -50,6 +50,7 @@ Sonra Bellek'i her zamanki gibi açın (`npm start` ya da masaüstü uygulaması
 - **Bağlantıdan ekle** — Google Drive (herkese açık dosya), Dropbox (dosya ya da klasör) ya da doğrudan görsel/video bağlantılarını kütüphaneye indirin. Yerel ağ adreslerine gidilmez.
 - **Google Drive** — Ayarlar › Entegrasyonlar'da kendi Google Cloud OAuth istemcinizle bağlayın; Kütüphane'de seçtiklerinizi "Drive'a gönder" ile iç içe klasörlere yükleyin. Yalnızca `drive.file` izni istenir.
 - **Instagram'dan tanı** — Ayarlar › Entegrasyonlar'da ajansınızın Instagram işletme hesabının Meta anahtarını girin; Hafıza'da markanın hesabını yazınca profil, son gönderiler (görselleri ve beğeni/yorum sayılarıyla), marka kimliği ve ses tonu önerileri gelir. Meta'nın resmî Business Discovery API'si kullanılır; kişisel hesaplar okunamaz.
+- **Rakip takibi** — Marka sayfasında “Rakipler”: marka başına en fazla 5 Instagram hesabı günde bir okunur; takipçi değişimi, paylaşım sıklığı, etkileşim ve son 30 günün gönderileri görünür, haftanın özetine de girer.
 - **İçerik ve Takvim** — Gönderi taslakları, platform önizlemesi, metin yeniden yazma ve etiket önerisi; sürükle-bırak takvim; tarih aralığı için yapay zekâyla içerik planı.
   - **Kampanya paketi** — Tek briften her platforma, o platformun diline ve görsel ölçüsüne uygun ayrı bir gönderi. Bir tasarım düzeni seçerseniz görseller hazır olunca başlık, gerçek logonuz ve marka renkleriniz üzerine yerleştirilir.
   - **Kaydırmalı gönderi** — Kareleri yapay zekâ yazar ya da siz yazarsınız; marka renkleri ve yazı tipiyle görsele çevrilir.
@@ -106,7 +107,8 @@ Veri kaybına karşı katmanlar:
 3. Silinen her şey önce çöp kutusuna gider (Ayarlar → Çöp kutusu).
 4. Veritabanının anlık kopyası açılışta ve varsayılan olarak 6 saatte bir alınır; istediğiniz kopyaya dönebilirsiniz.
 5. **Ayna klasör** (Ayarlar → Veri ve yedekleme): her yedekte veritabanı ve tüm medya ikinci bir konuma eşitlenir. Disk arızasına karşı asıl koruma budur; harici disk ya da iCloud Drive / Dropbox klasörü verin.
-6. Tümünü ZIP olarak dışa aktarıp başka bir makinede içe aktarabilirsiniz. Anahtarlar arşive girmez.
+6. **Google Drive yedeği** (Ayarlar → Veri ve yedekleme): açıksa günde bir kez veritabanı ve yeni medya Drive'daki “Bellek Yedek” klasörüne yüklenir; son 30 veritabanı kopyası saklanır ve aynı ekrandan geri yüklenir. Yedekte hesapların (karma hâlindeki) şifreleri de bulunur; klasörü başkalarıyla paylaşmayın.
+7. Tümünü ZIP olarak dışa aktarıp başka bir makinede içe aktarabilirsiniz. Anahtarlar arşive girmez.
 
 ## Sağlayıcılar
 

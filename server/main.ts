@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import './access.ts';
 import { Forbidden, TooMany, Unauthorized, pruneSessions } from './auth.ts';
+import { startDriveBackupScheduler } from './driveBackup.ts';
+import { competitorsRouter } from './routes/competitors.ts';
+import { startCompetitorScheduler } from './web/competitors.ts';
 import { startBackupScheduler } from './backup.ts';
 import {
   APP_NAME, DATA_DIR, DIST_DIR, HOST, IS_PROD, LOCAL_HOSTS, LOOPBACK, MOCK, PASSWORD, PORT, hostOnly,
@@ -133,6 +136,7 @@ app.use('/api/hashtag-sets', hashtagSetsRouter);
 app.use('/api/calendar', calendarRouter);
 app.use('/api/collections', collectionsRouter);
 app.use('/api/post-templates', templatesRouter);
+app.use('/api/competitors', competitorsRouter);
 app.use('/api', systemRouter);
 
 app.use('/api', (_req, res) => {
@@ -192,6 +196,8 @@ const server = app.listen(PORT, HOST, () => {
   }
   console.log('');
   startBackupScheduler();
+  startDriveBackupScheduler();
+  startCompetitorScheduler();
   startDueScheduler();
   resumeJobs();
   // Eski dosyaların parmak izleri arka planda çıkarılır; benzer görsel araması bunları kullanır.

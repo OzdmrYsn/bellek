@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import type { ConnectionsStatus } from '../../shared/types.ts';
 import { actorOf, need, needAny } from '../middleware/auth.ts';
 import { logActivity } from '../repo/teams.ts';
+import { forgetDriveBackup } from '../driveBackup.ts';
 import { configureDrive, disconnectDrive, driveAuthUrl, driveStatus, finishDriveAuth, uploadToDrive } from '../web/drive.ts';
 import { connectInstagram, disconnectInstagram, instagramStatus } from '../web/instagram.ts';
 
@@ -51,6 +52,7 @@ connectionsRouter.get('/drive/callback', need('settings.manage'), async (req, re
 
 connectionsRouter.delete('/drive', need('settings.manage'), async (req, res) => {
   await disconnectDrive();
+  forgetDriveBackup();
   logActivity(actorOf(req), 'integration.remove', 'Google Drive bağlantısını kaldırdı.');
   res.json(status(req));
 });

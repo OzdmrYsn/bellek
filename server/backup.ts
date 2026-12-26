@@ -31,10 +31,13 @@ const REASONS: Record<string, string> = {
   'ice-aktarma-oncesi': 'İçe aktarma öncesi',
 };
 
+/** Drive yedeğinin durumu (bkz. driveBackup.ts); yedekten dönüş bunu geri almaz. */
+export const DRIVE_BACKUP_KEY = 'backup.drive';
+
 let integrity: BackupStatus['integrity'] = 'unknown';
 let running: Promise<BackupFile> | null = null;
 
-function stamp(date = new Date()): string {
+export function stamp(date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return (
     `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-` +
@@ -214,7 +217,7 @@ function assertSqlite(file: string): void {
   }
 }
 
-async function swapDatabase(source: string, reason: string): Promise<void> {
+export async function swapDatabase(source: string, reason: string): Promise<void> {
   assertSqlite(source);
   // Önce şimdiki hâlin kopyasını al: geri yükleme de geri alınabilir olmalı.
   const safety = path.join(paths.backups, `bellek-${stamp()}-${reason}.db`);
@@ -222,6 +225,7 @@ async function swapDatabase(source: string, reason: string): Promise<void> {
   // Hesaplar içerik değil erişimdir: eski bir yedek kimsenin şifresini geri almamalı,
   // hesaplardan önceki bir yedek de stüdyoyu sahipsiz bırakmamalı.
   const accounts = snapshotAccounts();
+  const driveState = readSetting<Record<string, unknown> | null>(DRIVE_BACKUP_KEY, null);
   closeDb();
   try {
     for (const suffix of ['', '-wal', '-shm']) await fsp.rm(paths.db + suffix, { force: true });
@@ -232,6 +236,8 @@ async function swapDatabase(source: string, reason: string): Promise<void> {
   } finally {
     openDb();
     restoreAccounts(accounts);
+    // Eski bir kopyaya dönmek otomatik Drive yedeğini sessizce kapatmasın.
+    if (driveState) writeSetting(DRIVE_BACKUP_KEY, driveState);
     forgetAccessCache();
     integrity = integrityCheck() ? 'ok' : 'error';
     // Eski bir yedekte parmak izleri eksik olabilir; arka planda yeniden doldurulur.
@@ -278,7 +284,7 @@ export async function exportArchive(output: Writable): Promise<void> {
   }
 }
 
-const MEDIA_ENTRY = /^media\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]{2,5}$/;
+const MEDIA_ENTRY = /^media\/(?:[0-9a-f]{2}\/[0-9a-f]{64}|music\/mu_[a-z0-9]+)\.[a-z0-9]{2,5}$/;
 
 /** Dışa aktarılmış bir ZIP'i geri yükler: medya eklenir, veritabanı değiştirilir. */
 export async function importArchive(zipPath: string): Promise<{ media: number }> {

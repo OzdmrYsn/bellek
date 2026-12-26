@@ -15,6 +15,7 @@ import { Empty, Notice, PageHeader, Segmented, SettingRow, Spinner, Switch, User
 import { useCan } from '../lib/auth.ts';
 import { useInstall } from '../lib/install.ts';
 import { AccountSection } from './Account.tsx';
+import { DriveBackup } from './DriveBackup.tsx';
 import { IntegrationsSection } from './Integrations.tsx';
 import { ProvidersSection } from './Providers.tsx';
 import { TeamSection } from './Team.tsx';
@@ -345,6 +346,10 @@ function DataSection() {
           </div>
           {status.mirrorError && <div className="mt-3 max-w-[44rem]"><Notice level="error">Ayna klasöre yazılamadı: {status.mirrorError}</Notice></div>}
         </div>
+      </Group>
+
+      <Group title="Google Drive">
+        <DriveBackup />
       </Group>
 
       <Group title="Taşıma">

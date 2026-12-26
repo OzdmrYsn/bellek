@@ -19,6 +19,7 @@ import { ACCEPT_ATTR, filesFromDrop, hasFiles, mediaFiles, uploadFiles } from '.
 import { Avatar, Empty, IconButton, Notice, PageLoader, Spinner } from '../ui/kit.tsx';
 import { Menu, Popover } from '../ui/Popover.tsx';
 import { BrandKit } from './BrandKit.tsx';
+import { Competitors } from './Competitors.tsx';
 import { NotesPanel } from './NotesPanel.tsx';
 
 const ROLE_LABEL: Record<EntityAssetRole, string> = { reference: 'Referans', logo: 'Logo', example: 'Örnek' };
@@ -444,6 +445,12 @@ export function EntityPage() {
         {isBrand && (
           <Section title="Gönderiler" hint="Bu markaya bağlı gönderilerin durumu ve son düzenlenenler.">
             <BrandPosts brandId={entity.id} />
+          </Section>
+        )}
+
+        {isBrand && (
+          <Section title="Rakipler" hint="İzlediğiniz Instagram hesapları günde bir okunur; haftanın özeti rakiplerin ne paylaştığını da söyler.">
+            <Competitors key={entity.id} brandId={entity.id} editable={editable} />
           </Section>
         )}
 

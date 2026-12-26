@@ -11,6 +11,7 @@ import { listMembers, logActivity, teamName, toMe, type Actor } from '../repo/te
 import {
   backupStatus, currentIntegrity, exportArchive, importArchive, lastBackupAt, restoreBackup, runBackup,
 } from '../backup.ts';
+import { driveBackupStatus, listDriveBackups, setDriveBackup, startDriveBackup, startDriveRestore } from '../driveBackup.ts';
 import { APP_NAME, APP_VERSION, DATA_DIR, HOST, MOCK } from '../config.ts';
 import { all, get, run } from '../db.ts';
 import { subscribe } from '../events.ts';
@@ -220,6 +221,32 @@ systemRouter.post('/backup/restore', async (req, res) => {
   await restoreBackup(name);
   logActivity(actorOf(req), 'backup.restore', `Veritabanını bir yedeğe döndürdü (${name}).`);
   res.json(await backupStatus());
+});
+
+systemRouter.get('/backup/drive', (_req, res) => {
+  res.json(driveBackupStatus());
+});
+
+systemRouter.put('/backup/drive', (req, res) => {
+  const enabled = (req.body as { enabled?: unknown }).enabled === true;
+  setDriveBackup(enabled);
+  logActivity(actorOf(req), 'backup.drive', enabled ? 'Google Drive’a otomatik yedeği açtı.' : 'Google Drive’a otomatik yedeği kapattı.');
+  res.json(driveBackupStatus());
+});
+
+systemRouter.post('/backup/drive/run', (_req, res) => {
+  startDriveBackup();
+  res.json(driveBackupStatus());
+});
+
+systemRouter.get('/backup/drive/copies', async (_req, res) => {
+  res.json(await listDriveBackups());
+});
+
+systemRouter.post('/backup/drive/restore', async (req, res) => {
+  await startDriveRestore(String((req.body as { id?: string }).id ?? ''));
+  logActivity(actorOf(req), 'backup.restore', 'Google Drive’daki bir yedeğe dönmeyi başlattı.');
+  res.json(driveBackupStatus());
 });
 
 systemRouter.get('/backup/export', async (req, res) => {

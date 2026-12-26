@@ -794,6 +794,63 @@ export interface BackupStatus {
   backups: BackupFile[];
 }
 
+/** Google Drive'a günlük otomatik yedek. */
+export interface DriveBackupStatus {
+  connected: boolean;
+  enabled: boolean;
+  lastAt: string | null;
+  error: string | null;
+  /** Süren iş; `total` 0 iken hazırlanıyor. */
+  running: { kind: 'backup' | 'restore'; done: number; total: number } | null;
+  restoreError: string | null;
+}
+
+export interface DriveBackupCopy {
+  id: string;
+  createdAt: string;
+  size: number;
+}
+
+// ───────────────────────── Rakip takibi ─────────────────────────
+
+export interface Competitor {
+  id: ID;
+  username: string;
+  name: string;
+  avatarUrl: string | null;
+  followers: number | null;
+  /** Son 30 günde (takip daha yeniyse başlangıçtan beri) takipçi değişimi. */
+  followersChange: number | null;
+  /** Son 7 günde paylaşılan gönderi. */
+  lastWeek: number;
+  /** Son 28 günün haftalık ortalaması. */
+  perWeek: number;
+  /** Son 28 günün gönderi başına beğeni + yorum ortalaması. */
+  avgEngagement: number | null;
+  checkedAt: string | null;
+  error: string | null;
+}
+
+export interface CompetitorPost {
+  id: string;
+  competitorId: ID;
+  username: string;
+  caption: string;
+  kind: 'image' | 'video' | 'carousel';
+  url: string;
+  postedAt: string;
+  /** Hesap beğeni sayısını gizlediyse boş. */
+  likes: number | null;
+  comments: number | null;
+  thumbUrl: string | null;
+}
+
+export interface CompetitorsView {
+  competitors: Competitor[];
+  /** Son 30 günün gönderileri, en yeniden eskiye. */
+  posts: CompetitorPost[];
+}
+
 export interface Bootstrap {
   app: { name: string; version: string; dataDir: string; mock: boolean; ffmpeg: boolean; local: boolean; fal: boolean; transcribe: boolean; drive: boolean; instagram: boolean };
   settings: Settings;

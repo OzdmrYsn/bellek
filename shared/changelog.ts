@@ -29,6 +29,37 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-25-rakip-ve-drive-yedegi',
+    date: '2026-12-25',
+    title: 'Rakip takibi ve Drive’a otomatik yedek',
+    summary: 'Rakiplerin Instagram’da ne paylaştığını ve neyin tuttuğunu görün; verileriniz her gün Drive’ınıza yedeklensin.',
+    items: [
+      {
+        kind: 'new',
+        title: 'Rakip takibi',
+        body: 'Hafıza’da bir markayı açın, “Rakipler” bölümüne en fazla 5 Instagram hesabı ekleyin. Bellek açıkken hesaplar günde bir okunur: takipçi sayısı ve değişimi, paylaşım sıklığı, gönderi başına etkileşim ve son 30 günün gönderileri (en çok tutan ya da en yeni). Pazartesi gelen haftanın özeti rakiplerin kaç gönderi paylaştığını ve hangisinin en çok tuttuğunu da söyler. Instagram bağlantısı gerekir; kişisel hesaplar okunamaz.',
+        link: '/hafiza?sekme=brand',
+      },
+      {
+        kind: 'new',
+        title: 'Google Drive’a otomatik yedek',
+        body: 'Ayarlar › Veri ve yedekleme’de açın: Bellek açıkken günde bir kez veritabanı ve yeni medya Drive’daki “Bellek Yedek” klasörüne yüklenir, son 30 veritabanı kopyası saklanır. “Drive’dan geri yükle” ile, yeni bir bilgisayarda bile, istediğiniz güne dönebilirsiniz. API anahtarları yüklenmez. Yedek alınamazsa bildirim gelir.',
+        link: '/ayarlar/veri',
+      },
+      {
+        kind: 'improved',
+        title: 'Drive kurulum adımları',
+        body: 'Google Cloud’daki uygulama “Test” durumunda kalırsa Google bağlantıyı 7 günde bir düşürür. Adımlara uygulamayı yayınlama eklendi; Drive’ı daha önce bağladıysanız bunu bir kez yapıp yeniden bağlanın.',
+        link: '/ayarlar/entegrasyonlar',
+      },
+      {
+        kind: 'fixed',
+        title: 'ZIP’ten geri yüklemede müzikler',
+        body: 'Dışa aktarılan arşivdeki montaj müzikleri içe aktarırken atlanıyordu; artık onlar da geri geliyor.',
+      },
+    ],
+  },
+  {
     id: '2026-12-16-baglantilar',
     date: '2026-12-16',
     title: 'Google Drive ve Instagram bağlantıları',

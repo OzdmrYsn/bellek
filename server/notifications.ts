@@ -8,6 +8,7 @@ import { all, get, newId, now, parseJson, run, type Row } from './db.ts';
 import { describeDevice } from './auth.ts';
 import { emit } from './events.ts';
 import { triggerIntegrationEvent } from './integrations.ts';
+import { competitorDigest } from './repo/competitors.ts';
 import { getPost } from './repo/content.ts';
 import { getSettings, memberLimit, monthSpend, onUsageLogged, readSetting, writeSetting } from './settings.ts';
 
@@ -563,6 +564,8 @@ export function buildDigest(date = new Date()): Digest {
   if (pending) lines.push(`${pending} gönderi müşteri onayı bekliyor.`);
   if (changes) lines.push(`${changes} gönderide düzeltme istendi.`);
   if (overdue) lines.push(`${overdue} gönderinin tarihi geçti ama “Yayınlandı” olarak işaretlenmedi.`);
+  const rivals = competitorDigest(date);
+  if (rivals) lines.push(rivals);
   return { planned: planned.length, pending, changes, overdue, emptyDays: gaps.map(localDay), body: lines.join(' ') };
 }
 
@@ -586,7 +589,7 @@ export function sendWeeklyDigest(force = false, date = new Date()): number {
 
 const SAFETY_KEY = 'safety_alerts';
 
-export type SafetyTopic = 'backup' | 'mirror' | 'integrity';
+export type SafetyTopic = 'backup' | 'mirror' | 'drive' | 'integrity';
 
 const SAFETY_TEXT: Record<SafetyTopic, { problem: string; fixed: string; hint: string }> = {
   backup: {
@@ -598,6 +601,11 @@ const SAFETY_TEXT: Record<SafetyTopic, { problem: string; fixed: string; hint: s
     problem: 'Ayna klasöre yazılamadı',
     fixed: 'Ayna klasör yeniden eşitleniyor',
     hint: 'Harici disk takılı mı, bulut klasörü erişilebilir mi? Ayarlar → Veri ve yedekleme’den klasörü denetleyin.',
+  },
+  drive: {
+    problem: 'Google Drive’a yedeklenemedi',
+    fixed: 'Google Drive yedeği yeniden alınıyor',
+    hint: 'Ayarlar → Veri ve yedekleme’den “Şimdi Drive’a yedekle”yi deneyin; bağlantı koptuysa Entegrasyonlar’dan yeniden bağlayın.',
   },
   integrity: {
     problem: 'Veritabanı bütünlük denetimi başarısız',

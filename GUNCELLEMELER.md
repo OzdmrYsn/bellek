@@ -2,6 +2,23 @@
 
 Bu dosya `shared/changelog.ts` dosyasından üretilir; uygulamada aynı içerik **Yenilikler** ekranında görünür. Elle düzenlemeyin, `npm run guncellemeler` çalıştırın.
 
+## 2026-12-25 · Rakip takibi ve Drive’a otomatik yedek
+
+Rakiplerin Instagram’da ne paylaştığını ve neyin tuttuğunu görün; verileriniz her gün Drive’ınıza yedeklensin.
+
+### Yeni
+
+- **Rakip takibi** — Hafıza’da bir markayı açın, “Rakipler” bölümüne en fazla 5 Instagram hesabı ekleyin. Bellek açıkken hesaplar günde bir okunur: takipçi sayısı ve değişimi, paylaşım sıklığı, gönderi başına etkileşim ve son 30 günün gönderileri (en çok tutan ya da en yeni). Pazartesi gelen haftanın özeti rakiplerin kaç gönderi paylaştığını ve hangisinin en çok tuttuğunu da söyler. Instagram bağlantısı gerekir; kişisel hesaplar okunamaz.
+- **Google Drive’a otomatik yedek** — Ayarlar › Veri ve yedekleme’de açın: Bellek açıkken günde bir kez veritabanı ve yeni medya Drive’daki “Bellek Yedek” klasörüne yüklenir, son 30 veritabanı kopyası saklanır. “Drive’dan geri yükle” ile, yeni bir bilgisayarda bile, istediğiniz güne dönebilirsiniz. API anahtarları yüklenmez. Yedek alınamazsa bildirim gelir.
+
+### İyileştirme
+
+- **Drive kurulum adımları** — Google Cloud’daki uygulama “Test” durumunda kalırsa Google bağlantıyı 7 günde bir düşürür. Adımlara uygulamayı yayınlama eklendi; Drive’ı daha önce bağladıysanız bunu bir kez yapıp yeniden bağlanın.
+
+### Düzeltme
+
+- **ZIP’ten geri yüklemede müzikler** — Dışa aktarılan arşivdeki montaj müzikleri içe aktarırken atlanıyordu; artık onlar da geri geliyor.
+
 ## 2026-12-16 · Google Drive ve Instagram bağlantıları
 
 Kütüphaneden Drive’a gönderin; markanın Instagram hesabını Hafıza’ya aktarıp markayı tanıtın.

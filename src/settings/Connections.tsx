@@ -86,7 +86,7 @@ function DriveCard({ status }: { status: ConnectionsStatus['drive'] }) {
   };
 
   const disconnect = async () => {
-    if (!(await confirmDialog({ title: 'Google Drive bağlantısı kaldırılsın mı?', body: 'Drive’a yüklenmiş dosyalar yerinde kalır; Bellek yeni dosya gönderemez. İzin Google hesabınızdan da geri alınır.', confirm: 'Kaldır', danger: true }))) return;
+    if (!(await confirmDialog({ title: 'Google Drive bağlantısı kaldırılsın mı?', body: 'Drive’a yüklenmiş dosyalar yerinde kalır; Bellek yeni dosya gönderemez ve otomatik Drive yedeği kapanır. İzin Google hesabınızdan da geri alınır.', confirm: 'Kaldır', danger: true }))) return;
     const next = await attempt(() => api.del<ConnectionsStatus>('/api/connections/drive'), 'Google Drive bağlantısı kaldırıldı.');
     if (next) store(next);
   };
@@ -101,7 +101,7 @@ function DriveCard({ status }: { status: ConnectionsStatus['drive'] }) {
         ) : status.configured ? (
           'OAuth istemcisi kayıtlı; bağlanmak için Google ile oturum açın.'
         ) : (
-          'Kütüphaneden seçtiğiniz görsel ve videoları Drive’daki bir klasöre gönderin.'
+          'Kütüphaneden dosya gönderin, tüm verinizi her gün otomatik yedekleyin.'
         )
       }
     >
@@ -144,7 +144,7 @@ function DriveCard({ status }: { status: ConnectionsStatus['drive'] }) {
           <A href="https://console.cloud.google.com/apis/library/drive.googleapis.com">Google Drive API</A>’yi etkinleştirin.
         </li>
         <li>
-          <A href="https://console.cloud.google.com/auth/branding">OAuth izin ekranını</A> “Harici” olarak kurun; “Test kullanıcıları”na kendi Google hesabınızı ekleyin.
+          <A href="https://console.cloud.google.com/auth/branding">OAuth izin ekranını</A> “Harici” olarak kurun; ardından <A href="https://console.cloud.google.com/auth/audience">Kitle</A> sayfasında “Uygulamayı yayınla”ya basın. “Test” durumunda kalırsa Google bağlantıyı 7 günde bir düşürür ve otomatik yedek durur.
         </li>
         <li>
           <A href="https://console.cloud.google.com/auth/clients">İstemciler</A> › “İstemci oluştur” › “Web uygulaması”. “Yetkili yönlendirme URI’leri”ne şunu ekleyin:
