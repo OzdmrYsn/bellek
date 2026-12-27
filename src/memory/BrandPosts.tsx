@@ -1,22 +1,69 @@
 import { ArrowRight, Newspaper } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { POST_STATUSES } from '../../shared/platforms.ts';
-import type { PostStatus } from '../../shared/types.ts';
+import { monthlyQuota, quotaProgress } from '../../shared/quota.ts';
+import { monthKey } from '../../shared/report.ts';
+import type { Entity, EntityDetail, Post, PostStatus } from '../../shared/types.ts';
 import { StatusChip } from '../content/PostsPage.tsx';
 import { dateTime, timeAgo } from '../lib/format.ts';
-import { usePosts } from '../lib/queries.ts';
+import { api } from '../lib/api.ts';
+import { keys, queryClient, usePosts } from '../lib/queries.ts';
+import { attempt } from '../lib/store.ts';
 import { PlatformBadge, Spinner } from '../ui/kit.tsx';
 
+/** Müşteriyle anlaşılan aylık gönderi sayısı ve bu ayın durumu. */
+export function BrandQuota({ entity, posts, editable }: { entity: Entity; posts: Post[]; editable: boolean }) {
+  const quota = monthlyQuota(entity.data);
+  const [value, setValue] = useState(quota ? String(quota) : '');
+  useEffect(() => setValue(quota ? String(quota) : ''), [quota]);
+  const save = async () => {
+    const next = monthlyQuota({ monthlyPosts: value });
+    if (next === quota) return setValue(quota ? String(quota) : '');
+    const saved = await attempt(() => api.patch<EntityDetail>(`/api/entities/${entity.id}`, { data: { monthlyPosts: next } }), next ? 'Aylık paket kaydedildi.' : 'Aylık paket kaldırıldı.');
+    if (!saved) return;
+    queryClient.setQueryData(keys.entity(entity.id), saved);
+    void queryClient.invalidateQueries({ queryKey: keys.bootstrap });
+  };
+  if (!editable && !quota) return null;
+  const progress = quotaProgress(posts, monthKey(new Date()), quota);
+  const width = (count: number) => `${Math.min(100, (count / Math.max(quota, progress.published + progress.scheduled)) * 100)}%`;
+  return (
+    <div className="mb-4">
+      <label className="flex flex-wrap items-center gap-2 text-[0.9rem]">
+        Aylık paket
+        <input type="number" min={0} max={500} className="input !h-9 !w-20" disabled={!editable} placeholder="Yok" value={value} onChange={(event) => setValue(event.target.value)} onBlur={() => void save()} onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()} />
+        gönderi
+      </label>
+      {quota > 0 && (
+        <>
+          <div className="mt-2.5 flex h-2 overflow-hidden rounded-full bg-sunken" aria-hidden>
+            <span className="bg-ok" style={{ width: width(progress.published) }} />
+            <span className="bg-accent" style={{ width: width(progress.scheduled) }} />
+          </div>
+          <p className="mt-1.5 text-[0.84rem] text-ink-2">
+            Bu ay {progress.published} yayınlandı, {progress.scheduled} planlı{progress.drafts ? `, ${progress.drafts} tarihli taslak` : ''} · {progress.missing ? <span className="text-warn">{progress.missing} gönderi eksik</span> : <span className="text-ok">paket tamam</span>}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Marka sayfasında: bu markanın gönderilerinin durumu, sıradaki planlı gönderi ve son düzenlenenler. */
-export function BrandPosts({ brandId }: { brandId: string }) {
+export function BrandPosts({ entity, editable }: { entity: Entity; editable: boolean }) {
+  const brandId = entity.id;
   const posts = usePosts({ brand: brandId });
   const list = posts.data ?? [];
   if (posts.isLoading) return <div className="grid h-16 place-items-center text-ink-3"><Spinner /></div>;
   if (!list.length) {
     return (
+      <>
+      <BrandQuota entity={entity} posts={list} editable={editable} />
       <p className="flex items-center gap-2 rounded-2xl bg-sunken px-5 py-6 text-[0.93rem] text-ink-3">
         <Newspaper className="h-4 w-4 flex-none" /> Bu markaya bağlı gönderi henüz yok. Sohbette “@marka için gönderi hazırla” diyebilir ya da İçerik’ten yeni gönderi açabilirsiniz.
       </p>
+      </>
     );
   }
   const counts = POST_STATUSES.map((status) => ({ ...status, count: list.filter((post) => post.status === status.id).length }));
@@ -30,6 +77,7 @@ export function BrandPosts({ brandId }: { brandId: string }) {
 
   return (
     <div>
+      <BrandQuota entity={entity} posts={list} editable={editable} />
       <dl className="grid grid-cols-4 gap-2 max-sm:grid-cols-2">
         {counts.map((status) => (
           <div key={status.id} className="rounded-xl bg-sunken px-3.5 py-2.5">

@@ -1,6 +1,8 @@
 import { Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PLATFORMS } from '../../shared/platforms.ts';
+import { monthlyQuota } from '../../shared/quota.ts';
+import { specialDaysBetween } from '../../shared/specialDays.ts';
 import type { PlatformId, Post } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { dayKey } from '../lib/format.ts';
@@ -25,6 +27,11 @@ function nextWeek(): { from: string; to: string } {
   return { from: dayKey(start), to: dayKey(end) };
 }
 
+function nextMonth(): { from: string; to: string } {
+  const now = new Date();
+  return { from: dayKey(new Date(now.getFullYear(), now.getMonth() + 1, 1)), to: dayKey(new Date(now.getFullYear(), now.getMonth() + 2, 0)) };
+}
+
 /** Bir tarih aralığı için içerik planını yapay zekâya yazdırır ve takvime kaydeder. */
 export function PlanDialog({ open, onClose, from, to, brandId }: PlanDialogProps) {
   const app = useApp();
@@ -38,6 +45,8 @@ export function PlanDialog({ open, onClose, from, to, brandId }: PlanDialogProps
   const [brief, setBrief] = useState('');
   const [images, setImages] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [special, setSpecial] = useState(true);
+  const days = range.from && range.to && range.from <= range.to ? specialDaysBetween(range.from, range.to) : [];
 
   useEffect(() => {
     if (!open) return;
@@ -52,7 +61,7 @@ export function PlanDialog({ open, onClose, from, to, brandId }: PlanDialogProps
   const submit = async () => {
     setBusy(true);
     const posts = await attempt(() =>
-      api.post<Post[]>('/api/posts/plan', { brandId: brand || null, ...range, count, platforms, brief, generateImages: images }),
+      api.post<Post[]>('/api/posts/plan', { brandId: brand || null, ...range, count, platforms, brief, generateImages: images, specialDays: special }),
     );
     setBusy(false);
     if (!posts) return;
@@ -101,6 +110,31 @@ export function PlanDialog({ open, onClose, from, to, brandId }: PlanDialogProps
             <input type="date" className="input" value={range.to} min={range.from} onChange={(event) => setRange((r) => ({ ...r, to: event.target.value }))} />
           </Field>
         </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => setRange(nextWeek())}>Önümüzdeki 7 gün</button>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => {
+              setRange(nextMonth());
+              const quota = monthlyQuota(brands.find((item) => item.id === brand)?.data ?? {});
+              setCount(Math.min(31, quota || 12));
+            }}
+          >
+            Gelecek ay
+          </button>
+        </div>
+
+        {days.length > 0 && (
+          <label className="flex items-center justify-between gap-4">
+            <span>
+              <span className="block text-[0.93rem] font-medium">Özel günleri dikkate al</span>
+              <span className="hint">{days.slice(0, 6).map((day) => `${Number(day.date.slice(8))}.${day.date.slice(5, 7)} ${day.name}`).join(', ')}{days.length > 6 ? ` ve ${days.length - 6} gün daha` : ''}. Yalnızca markaya uyanlar kullanılır.</span>
+            </span>
+            <Switch checked={special} label="Özel günleri dikkate al" onChange={setSpecial} />
+          </label>
+        )}
 
         <div>
           <span className="label">Platformlar</span>

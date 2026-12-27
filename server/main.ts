@@ -6,6 +6,7 @@ import './access.ts';
 import { Forbidden, TooMany, Unauthorized, pruneSessions } from './auth.ts';
 import { startDriveBackupScheduler } from './driveBackup.ts';
 import { competitorsRouter } from './routes/competitors.ts';
+import { startMetricsScheduler } from './web/metrics.ts';
 import { startCompetitorScheduler } from './web/competitors.ts';
 import { startBackupScheduler } from './backup.ts';
 import {
@@ -198,6 +199,7 @@ const server = app.listen(PORT, HOST, () => {
   startBackupScheduler();
   startDriveBackupScheduler();
   startCompetitorScheduler();
+  startMetricsScheduler();
   startDueScheduler();
   resumeJobs();
   // Eski dosyaların parmak izleri arka planda çıkarılır; benzer görsel araması bunları kullanır.

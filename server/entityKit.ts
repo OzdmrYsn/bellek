@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { monthlyQuota } from '../shared/quota.ts';
 import type { Writable } from 'node:stream';
 import yauzl from 'yauzl';
 import { normalizeHandle } from '../shared/handles.ts';
@@ -161,6 +162,8 @@ function cleanData(raw: unknown): EntityData {
     );
   }
   if (source.emoji === 'none' || source.emoji === 'light' || source.emoji === 'rich') data.emoji = source.emoji;
+  const quota = monthlyQuota(source);
+  if (quota) data.monthlyPosts = quota;
   return data;
 }
 

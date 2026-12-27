@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
-import type { ClientComment, PortalInfo, PortalPost, PortalView, Post, ReviewStatus } from '../../shared/types.ts';
+import type { ClientComment, PortalInfo, PortalPost, PortalRequest, PortalView, Post, ReviewStatus } from '../../shared/types.ts';
 import { hashPassword, TooMany, Unauthorized, verifyPassword } from '../auth.ts';
 import { currentUserId } from '../context.ts';
-import { all, get, newId, now, run, tx, type Row } from '../db.ts';
+import { all, get, newId, now, parseJson, run, tx, type Row } from '../db.ts';
 import { emit } from '../events.ts';
 import { getSettings } from '../settings.ts';
-import { getPost, listPosts } from './content.ts';
+import { createPost, getPost, listPosts } from './content.ts';
 import { Invalid, NotFound } from './entities.ts';
 
 /*
@@ -201,6 +201,49 @@ export function decideFromPortal(row: Row, postId: string, input: { status?: str
   return next;
 }
 
+const REQUESTS_PER_DAY = 10;
+
+function requestRows(brandId: string): Row[] {
+  return all<Row>(
+    `SELECT id, status, data FROM posts WHERE brand_id = ? AND deleted_at IS NULL AND json_extract(data, '$.request.at') IS NOT NULL
+      ORDER BY json_extract(data, '$.request.at') DESC LIMIT 30`, brandId,
+  );
+}
+
+function listRequests(brandId: string): PortalRequest[] {
+  return requestRows(brandId).map((row) => {
+    const request = parseJson<{ request: NonNullable<Post['data']['request']> }>(row.data, { request: { name: '', title: '', body: '', date: null, at: '' } }).request;
+    return {
+      id: String(row.id), name: request.name, title: request.title, body: request.body, date: request.date, createdAt: request.at,
+      status: row.status === 'published' ? 'published' : row.status === 'scheduled' ? 'planned' : 'received',
+    };
+  });
+}
+
+/** Müşterinin yeni isteği: ekibin içerik listesine "fikir" olarak düşer. */
+export function addPortalRequest(row: Row, input: { name?: unknown; title?: unknown; body?: unknown; date?: unknown }): Post {
+  const name = String(input.name ?? '').trim().slice(0, 80);
+  const title = String(input.title ?? '').trim().slice(0, 160);
+  const body = String(input.body ?? '').trim().slice(0, 3000);
+  if (!name) throw new Invalid('Adınızı yazın; ekip isteğin kimden geldiğini görsün.');
+  if (!title) throw new Invalid('Ne istediğinizi kısaca yazın.');
+  const wanted = String(input.date ?? '').trim();
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(wanted) && !Number.isNaN(new Date(`${wanted}T10:00:00`).getTime());
+  if (wanted && !valid) throw new Invalid('Geçerli bir tarih seçin.');
+  const brandId = String(row.brand_id);
+  // Silinenler de sayılır; bağlantı herkese açık olabileceğinden günlük sınır vardır.
+  const today = Number(get<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM posts WHERE brand_id = ? AND json_extract(data, '$.request.at') >= ?`,
+    brandId, new Date(Date.now() - 86400000).toISOString(),
+  )?.n ?? 0);
+  if (today >= REQUESTS_PER_DAY) throw new TooMany('Bugün için istek sınırına ulaşıldı. Yarın yeniden deneyin ya da ajansınıza yazın.');
+  return createPost({
+    brandId, title, status: 'idea', scheduledAt: valid ? wanted : null,
+    notes: [`Müşteri isteği (${name})`, body].filter(Boolean).join('\n\n'),
+    data: { request: { name, title, body, date: valid ? wanted : null, at: now() } },
+  });
+}
+
 function toPortalPost(token: string, post: Post): PortalPost {
   return {
     id: post.id,
@@ -237,6 +280,7 @@ export function portalView(row: Row): PortalView {
   return {
     brand: { name: String(brand?.name ?? 'Marka'), logoUrl: logoId ? `/api/portal/${token}/logo` : null },
     posts: posts.map((post) => toPortalPost(token, post)),
+    requests: listRequests(String(row.brand_id)),
   };
 }
 

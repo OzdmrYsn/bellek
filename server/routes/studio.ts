@@ -22,6 +22,7 @@ import {
   assertAssignable, assignPost, campaignItemView, campaignReviewLink, campaignReviewToken, campaignReviewView, closeCampaignReview, closeReview, openCampaignReview, createDesign, createPost, decideReview, deleteDesign, deletePost, getCampaign, getDesign, getPost, getPosts, listCampaigns, listDesigns, listPosts, openReview, renameCampaign, reviewAsset, reviewPostId, reviewView, updateDesign, updatePost, type DesignInput, type PostInput, decideApproval, requestApproval, withdrawApproval,
 } from '../repo/content.ts';
 import { Invalid, NotFound, getEntity } from '../repo/entities.ts';
+import { syncMetrics } from '../web/metrics.ts';
 import { exportPostsCsv, importPostsCsv } from '../postsCsv.ts';
 import { getAssetRow } from '../storage.ts';
 import { cleanAltText, query } from './library.ts';
@@ -364,6 +365,12 @@ postRouter.post('/', need('content.edit'), (req, res) => {
   const post = createPost(req.body as PostInput);
   void triggerIntegrationEvent('post.created', { postId: post.id, post });
   res.status(201).json(post);
+});
+
+/** Yayınlanmış Instagram gönderilerinin beğeni ve yorumlarını şimdi günceller. */
+postRouter.post('/sync-metrics', need('content.edit'), async (req, res) => {
+  const brandId = (req.body as { brandId?: string | null }).brandId;
+  res.json(await syncMetrics({ brandId: brandId ? String(brandId) : null, force: true }));
 });
 
 postRouter.post('/plan', need('content.edit', 'studio.generate'), async (req, res) => {

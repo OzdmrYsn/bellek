@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, LockKeyhole, MessageCircle, MessageSquareWarning, Send } from 'lucide-react';
+import { Check, LockKeyhole, MessageCircle, MessageSquareWarning, Plus, Send } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { getPlatform } from '../../shared/platforms.ts';
-import type { PortalPost, PortalView } from '../../shared/types.ts';
+import type { PortalPost, PortalRequest, PortalView } from '../../shared/types.ts';
 import { cx, dateTime, timeAgo } from '../lib/format.ts';
 import { Logo, Segmented, Spinner } from '../ui/kit.tsx';
 import { Media } from './ReviewPage.tsx';
@@ -207,6 +207,73 @@ function PostCard({ post, token, name, onChange }: { post: PortalPost; token: st
   );
 }
 
+const REQUEST_STATUS: Record<PortalRequest['status'], string> = { received: 'Alındı', planned: 'Planlandı', published: 'Yayınlandı' };
+
+/** Müşterinin yeni içerik isteği ve öncekilerin durumu. */
+function Requests({ token, name, requests, onChange }: { token: string; name: string; requests: PortalRequest[]; onChange: (view: PortalView) => void }) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [date, setDate] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [sent, setSent] = useState(false);
+  const send = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!name.trim()) return setError('Önce sayfanın üstüne adınızı yazın.');
+    setBusy(true);
+    setError('');
+    try {
+      onChange(await call<PortalView>(`/api/portal/${token}/istek`, { method: 'POST', body: JSON.stringify({ name, title, body, date }) }));
+      setTitle('');
+      setBody('');
+      setDate('');
+      setOpen(false);
+      setSent(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'İsteğiniz iletilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="mb-6 rounded-[20px] border border-line bg-surface p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-[1rem] font-semibold">İstekleriniz</h2>
+          <p className="text-[0.86rem] text-ink-2" role="status">{sent ? 'İsteğiniz ekibe iletildi.' : 'Kampanya, duyuru ya da yeni bir ürün mü var? Ekibe buradan yazın.'}</p>
+        </div>
+        {!open && <button type="button" className="btn btn-outline" onClick={() => { setOpen(true); setSent(false); }}><Plus /> Yeni istek</button>}
+      </div>
+      {open && (
+        <form onSubmit={send} className="mt-4 flex flex-col gap-3">
+          <label><span className="label">Ne istiyorsunuz?</span><input className="input" required autoFocus maxLength={160} placeholder="Örn. Hafta sonu indirimi duyurusu" value={title} onChange={(event) => setTitle(event.target.value)} /></label>
+          <label><span className="label">Ayrıntılar (isteğe bağlı)</span><textarea className="input" rows={3} maxLength={3000} value={body} onChange={(event) => setBody(event.target.value)} /></label>
+          <label className="max-w-60"><span className="label">İstenen gün (isteğe bağlı)</span><input type="date" className="input" value={date} onChange={(event) => setDate(event.target.value)} /></label>
+          {error && <p className="text-[0.84rem] text-danger" role="alert">{error}</p>}
+          <div className="flex gap-2">
+            <button type="submit" className="btn btn-primary" disabled={busy || !title.trim()}>{busy ? <Spinner /> : <Send />} Gönder</button>
+            <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>Vazgeç</button>
+          </div>
+        </form>
+      )}
+      {requests.length > 0 && (
+        <ul className="mt-4 divide-y divide-line border-t border-line">
+          {requests.map((item) => (
+            <li key={item.id} className="flex items-start justify-between gap-4 pt-2.5 pb-2.5 text-[0.9rem]">
+              <span className="min-w-0">
+                <span className="block font-medium [overflow-wrap:anywhere]">{item.title}</span>
+                <span className="block text-[0.8rem] text-ink-3">{[item.name, timeAgo(item.createdAt), item.date && `${item.date.split('-').reverse().join('.')} için`].filter(Boolean).join(' · ')}</span>
+              </span>
+              <span className={cx('flex-none rounded-full px-2.5 py-0.5 text-[0.78rem]', item.status === 'received' ? 'bg-sunken text-ink-2' : 'bg-ok-soft text-ok')}>{REQUEST_STATUS[item.status]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function PasswordGate({ token, brand, onDone }: { token: string; brand: string | null; onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -322,6 +389,7 @@ export function PortalPage({ token }: { token: string }) {
       </header>
 
       <main className="mx-auto w-full max-w-[60rem] px-6 py-6 max-md:px-4">
+        <Requests token={token} name={name} requests={data.requests} onChange={update} />
         <Segmented<Filter>
           size="sm"
           value={active}

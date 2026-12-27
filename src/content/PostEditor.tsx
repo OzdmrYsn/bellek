@@ -11,6 +11,7 @@ import { api, TAB_ID } from '../lib/api.ts';
 import { POST_CHANGE, RECONNECTED, type PostChange } from '../lib/live.ts';
 import { HASHTAG_LIMIT, cleanHashtags, mergeHashtags } from '../../shared/hashtags.ts';
 import { copyText, cx, toLocalInput } from '../lib/format.ts';
+import { BestTimeChips } from './BestTimes.tsx';
 import { keys, queryClient, useApp, usePost } from '../lib/queries.ts';
 import { attempt, pickAssets, toast, useUI } from '../lib/store.ts';
 import { can } from '../../shared/permissions.ts';
@@ -822,6 +823,8 @@ export function PostEditorPage() {
             <AltTextSection post={post} canEdit={canEdit} canAi={canAi && hasText} />
 
             <CarouselSection post={post} brand={brand} hasText={hasText} queue={queue} flush={flush} />
+
+            {canEdit && post.status !== 'published' && <BestTimeChips post={post} onPick={(scheduledAt) => void patchNow({ scheduledAt })} />}
 
             <div className="grid gap-3.5 sm:grid-cols-2 2xl:grid-cols-3">
               <Field label="Yayın tarihi" hint="Tarih verince gönderi takvime düşer.">

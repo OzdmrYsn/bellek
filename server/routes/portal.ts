@@ -7,7 +7,7 @@ import { notify, notifyReview, recipients } from '../notifications.ts';
 import { getPost } from '../repo/content.ts';
 import { Invalid, NotFound } from '../repo/entities.ts';
 import {
-  addClientComment, authorizePortal, closePortal, decideFromPortal, getPortal, listClientComments, loginPortal, openPortal, portalAsset,
+  addClientComment, addPortalRequest, authorizePortal, closePortal, decideFromPortal, getPortal, listClientComments, loginPortal, openPortal, portalAsset,
   portalLogo, portalPost, portalView, rotatePortal, setPortalPassword,
 } from '../repo/portals.ts';
 import { logActivity } from '../repo/teams.ts';
@@ -85,6 +85,20 @@ publicPortalRouter.post('/:token/posts/:postId/yorum', (req, res) => {
     body: comment.body.slice(0, 300),
     link: `/icerik/${post.id}`,
   });
+  res.status(201).json(portalView(row));
+});
+
+publicPortalRouter.post('/:token/istek', (req, res) => {
+  const row = authorizePortal(param(req, 'token'), key(req));
+  const post = addPortalRequest(row, (req.body ?? {}) as Record<string, unknown>);
+  const request = post.data.request!;
+  notify(recipients('content.edit'), {
+    kind: 'review',
+    title: `${request.name} yeni bir istek gönderdi: “${request.title}”`,
+    body: request.body.slice(0, 300),
+    link: `/icerik/${post.id}`,
+  });
+  void triggerIntegrationEvent('post.created', { postId: post.id, post });
   res.status(201).json(portalView(row));
 });
 

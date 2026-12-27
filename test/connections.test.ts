@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import sharp from 'sharp';
-import type { Asset, Bootstrap, CompetitorsView, ConnectionsStatus, DriveBackupCopy, DriveBackupStatus, DriveUpload, Entity, InstagramImport, NotificationList, Post, TeamMember } from '../shared/types.ts';
+import type { Asset, Bootstrap, CompetitorsView, ConnectionsStatus, DriveBackupCopy, DriveBackupStatus, DriveUpload, Entity, InstagramImport, MetricsSync, NotificationList, Post, TeamMember } from '../shared/types.ts';
 import { Client, startServer, waitFor, type TestServer } from './helpers/server.ts';
 
 const PASSWORD = 'deneme-sifresi-123';
@@ -422,6 +422,29 @@ describe('Instagram', () => {
     assert.equal(down.data.posts.length, 3, 'eldeki gönderiler kalır');
     const removed = await owner.del<CompetitorsView>(`/api/competitors/${rival.id}`);
     assert.deepEqual(removed.data, { competitors: [], posts: [] });
+  });
+
+  test('yayınlanan gönderinin sayıları güncellenir; metni aynı olan gönderi Instagram’daki karşılığına bağlanır', async () => {
+    const own = (await owner.post<Entity>('/api/entities', { type: 'brand', name: 'Eşitleme', data: { socials: { instagram: '@acmekahve' } } })).data;
+    const at = new Date(Date.now() - 2 * 86400000).toISOString();
+    const base = { brandId: own.id, platform: 'instagram', status: 'published', scheduledAt: at };
+    const same = (await owner.post<Post>('/api/posts', { ...base, caption: 'Kavurma  günü, perde arkası.', data: { metrics: { reach: 900, likes: 5 } } })).data;
+    const twin = (await owner.post<Post>('/api/posts', { ...base, caption: 'Kavurma günü, perde arkası.' })).data;
+    const other = (await owner.post<Post>('/api/posts', { ...base, caption: 'Instagram’da olmayan bir gönderi metni.' })).data;
+    const first = await owner.post<MetricsSync>('/api/posts/sync-metrics', { brandId: own.id });
+    assert.equal(first.status, 200, JSON.stringify(first.data));
+    assert.deepEqual(first.data, { updated: 1, linked: 1, failed: [] }, 'aynı Instagram gönderisi iki kayda bağlanmaz');
+    const read = async (id: string) => (await owner.get<Post>(`/api/posts/${id}`)).data;
+    const linked = [await read(same.id), await read(twin.id)].filter((post) => post.data.source);
+    assert.equal(linked.length, 1);
+    assert.equal(linked[0].data.metrics?.likes, 130);
+    assert.equal(linked[0].data.metrics?.comments, 12);
+    if (linked[0].id === same.id) assert.equal(linked[0].data.metrics?.reach, 900, 'elle girilen erişim kalır');
+    assert.equal(linked[0].updatedAt, (linked[0].id === same.id ? same : twin).updatedAt, 'düzenleme sayılmaz');
+    assert.equal((await read(other.id)).data.source, undefined);
+    assert.equal((await owner.post<MetricsSync>('/api/posts/sync-metrics', { brandId: own.id })).data.updated, 0);
+    const none = (await owner.post<Entity>('/api/entities', { type: 'brand', name: 'Hesapsız' })).data;
+    assert.equal((await owner.post('/api/posts/sync-metrics', { brandId: none.id })).status, 400);
   });
 
   test('ayar yetkisi olmayan üye bağlantıları değiştiremez; içerik yetkisi yoksa gönderi kaydı açılmaz', async () => {

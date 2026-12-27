@@ -2,6 +2,18 @@
 
 Bu dosya `shared/changelog.ts` dosyasından üretilir; uygulamada aynı içerik **Yenilikler** ekranında görünür. Elle düzenlemeyin, `npm run guncellemeler` çalıştırın.
 
+## 2026-12-27 · Özel günler, en iyi saatler, aylık paket ve müşteri istekleri
+
+Ayı planlamak, müşteriye söz verilen gönderi sayısını tutturmak ve müşteriden istek almak kolaylaştı.
+
+### Yeni
+
+- **Takvimde özel günler** — Bayramlar, anma günleri, Anneler ve Babalar Günü, Black Friday gibi günler takvimde yazar. “Yapay zekâyla planla” aralıktaki özel günleri de bilir ve yalnızca markaya uyanları kullanır; istemezseniz kapatın. “Gelecek ay” düğmesi tarihleri ve markanın paketindeki sayıyı doldurur. Dinî günler hesapla bulunur, bir gün oynayabilir (≈).
+- **En iyi paylaşım zamanları** — Markanın ölçülmüş gönderilerinden hangi gün ve saatte daha çok etkileşim aldığı çıkarılır. Gönderide tarih alanının üstünde öneri olarak görünür, tıklayınca tarih ayarlanır; Sonuçlar’da marka seçince de listelenir. En az 8 ölçülmüş gönderi gerekir.
+- **Aylık müşteri paketi** — Marka sayfasındaki “Gönderiler” bölümüne ayda kaç gönderi anlaştığınızı yazın. Yayınlanan, planlı ve eksik sayısı orada ve takvimin üstünde görünür; haftanın özeti eksik kalan markaları söyler.
+- **Instagram sonuçları kendiliğinden güncellenir** — Son 60 günde yayınlanan Instagram gönderilerinin beğeni ve yorum sayıları, Bellek açıkken günde bir güncellenir; Sonuçlar’daki “Instagram’dan güncelle” ile hemen de yapılır. Bellek’te hazırladığınız gönderi, metni Instagram’dakiyle aynıysa kendiliğinden eşleşir. Erişim, kaydetme ve paylaşım sayılarını yine elle girersiniz. Instagram bağlantısı gerekir.
+- **Müşteri portalından istek** — Müşteriniz portaldaki “Yeni istek” ile ne istediğini ve hangi güne istediğini yazar. İstek size bildirim olarak gelir ve İçerik’e fikir olarak düşer; siz planladıkça müşteri durumunu portalda görür.
+
 ## 2026-12-25 · Rakip takibi ve Drive’a otomatik yedek
 
 Rakiplerin Instagram’da ne paylaştığını ve neyin tuttuğunu görün; verileriniz her gün Drive’ınıza yedeklensin.

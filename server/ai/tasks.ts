@@ -1,5 +1,6 @@
 import { getLanguage } from '../../shared/languages.ts';
 import { getFormat, getPlatform } from '../../shared/platforms.ts';
+import { specialDaysBetween } from '../../shared/specialDays.ts';
 import type {
   BrandColor, Campaign, DetectedPerson, Entity, EntityData, MemoryCategory, MemorySuggestion, PlatformId, Post, Slide,
 } from '../../shared/types.ts';
@@ -218,6 +219,8 @@ export interface PlanInput {
   platforms: string[];
   brief: string;
   generateImages?: boolean;
+  /** Aralıktaki özel günler de plana verilsin (varsayılan açık). */
+  specialDays?: boolean;
 }
 
 /** Tarih aralığı için içerik planı yazar ve gönderileri takvime kaydeder. */
@@ -229,12 +232,16 @@ export async function planPosts(input: PlanInput): Promise<Post[]> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.from) || !/^\d{4}-\d{2}-\d{2}$/.test(input.to) || input.from > input.to) {
     throw new Invalid('Geçerli bir tarih aralığı seçin.');
   }
+  const special = input.specialDays === false ? [] : specialDaysBetween(input.from, input.to);
   const request = [
     `Plan ${count} posts between ${input.from} and ${input.to} (inclusive), spread sensibly across the range.`,
     `Platforms to use: ${platforms.join(', ')}.`,
     brand ? `Brand:\n${entityBrief(brand)}` : 'No brand selected; write in a neutral, friendly voice.',
     input.brief.trim() ? `Brief from the team:\n${input.brief.trim()}` : 'No brief given: propose a balanced mix that fits the brand.',
-  ].join('\n\n');
+    special.length
+      ? `Special days in Turkey within the range:\n${special.map((day) => `- ${day.date} ${day.name}${day.kind === 'memorial' ? ' (solemn remembrance: respectful tone, never promotional)' : ''}`).join('\n')}\nUse only the ones that genuinely suit this brand, on their exact date; do not force every day into the plan.`
+      : '',
+  ].filter(Boolean).join('\n\n');
 
   const result = await generateText(model, {
     system: planSystemPrompt(),

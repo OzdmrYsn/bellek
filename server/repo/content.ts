@@ -183,6 +183,13 @@ function cleanData(data: PostData | undefined, base: PostData = {}): PostData {
       next.source = { kind: 'instagram', id: String(source.id).slice(0, 80), url: String(source.url ?? '').slice(0, 300) };
     } else delete next.source;
   }
+  if (data.request && !next.request) {
+    const { name, title, body, date, at } = data.request;
+    next.request = {
+      name: String(name ?? '').slice(0, 80), title: String(title ?? '').slice(0, 160), body: String(body ?? '').slice(0, 3000),
+      date: date ? String(date).slice(0, 10) : null, at: String(at ?? now()).slice(0, 40),
+    };
+  }
   return next;
 }
 

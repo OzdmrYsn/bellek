@@ -1,13 +1,14 @@
-import { ChartColumn, Download, FileBarChart, FileSpreadsheet, Lightbulb } from 'lucide-react';
+import { ChartColumn, Download, FileBarChart, FileSpreadsheet, Lightbulb, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { PLATFORMS, getPlatform } from '../../shared/platforms.ts';
-import type { MemorySuggestion, Post, PostMetrics } from '../../shared/types.ts';
+import type { MemorySuggestion, MetricsSync, Post, PostMetrics } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { useCan } from '../lib/auth.ts';
 import { compact, cx, shortDate } from '../lib/format.ts';
-import { useApp, usePosts } from '../lib/queries.ts';
-import { attempt } from '../lib/store.ts';
+import { queryClient, useApp, usePosts } from '../lib/queries.ts';
+import { attempt, toast } from '../lib/store.ts';
+import { BestTimesSection } from './BestTimes.tsx';
 import { toCsv } from '../../shared/csv.ts';
 import { SuggestionDialog } from '../memory/SuggestionDialog.tsx';
 import { Menu } from '../ui/Popover.tsx';
@@ -198,6 +199,18 @@ export default function ResultsPage() {
     if (found) setSuggestions(found);
   };
 
+  const [syncing, setSyncing] = useState(false);
+  const canEdit = useCan('content.edit');
+  const sync = async () => {
+    setSyncing(true);
+    const result = await attempt(() => api.post<MetricsSync>('/api/posts/sync-metrics', { brandId: brand || null }));
+    setSyncing(false);
+    if (!result) return;
+    void queryClient.invalidateQueries({ queryKey: ['posts'] });
+    if (result.failed.length) toast(result.failed.join(' · '), 'error');
+    else toast(result.updated ? `${result.updated} gönderinin sayıları güncellendi${result.linked ? `, ${result.linked} gönderi Instagram’daki karşılığına bağlandı` : ''}.` : 'Sayılar zaten güncel.', 'ok');
+  };
+
   const brandName = (id: string | null) => brands.find((item) => item.id === id)?.name ?? '';
   const bestRate = Math.max(...view.platforms.map((row) => row.rate ?? 0), 0.0001);
 
@@ -208,6 +221,11 @@ export default function ResultsPage() {
         subtitle="Yayınlanan gönderilere girdiğiniz erişim, beğeni, yorum, kaydetme ve paylaşım sayılarının özeti."
         actions={
           <>
+            {app.app.instagram && canEdit && (
+              <button type="button" className="btn btn-outline" title="Son 60 günün Instagram gönderileri; ayrıca günde bir kendiliğinden güncellenir" disabled={syncing} onClick={() => void sync()}>
+                {syncing ? <Spinner /> : <RefreshCw />} Instagram’dan güncelle
+              </button>
+            )}
             {view.measured.length > 0 && (
               <Menu
                 trigger={(props) => (
@@ -306,6 +324,8 @@ export default function ResultsPage() {
                   </table>
                 </div>
               </section>
+
+              {brand && <BestTimesSection posts={posts.data ?? []} />}
 
               {view.top.length > 0 && (
                 <section className="mt-9">

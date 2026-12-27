@@ -444,7 +444,7 @@ export function EntityPage() {
 
         {isBrand && (
           <Section title="Gönderiler" hint="Bu markaya bağlı gönderilerin durumu ve son düzenlenenler.">
-            <BrandPosts brandId={entity.id} />
+            <BrandPosts entity={entity} editable={editable} />
           </Section>
         )}
 

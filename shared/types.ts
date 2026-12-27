@@ -68,6 +68,8 @@ export interface EntityData {
   website?: string;
   socials?: Partial<Record<PlatformId, string>>;
   emoji?: 'none' | 'light' | 'rich';
+  /** Müşteriyle anlaşılan aylık gönderi sayısı (0 = paket yok). */
+  monthlyPosts?: number;
   // kişi
   role?: string;
   // ürün
@@ -348,6 +350,16 @@ export interface PostData {
   metrics?: PostMetrics;
   /** Dışarıdan içe aktarılan gönderinin kaynağı; yeniden aktarımda aynı gönderi güncellenir. */
   source?: { kind: 'instagram'; id: string; url: string };
+  /** Müşterinin portaldan gönderdiği istek; ekip gönderiyi değiştirse de özgün hâli kalır. */
+  request?: { name: string; title: string; body: string; date: string | null; at: string };
+}
+
+/** Yayınlanmış gönderilerin sayılarını Instagram'dan güncellemenin özeti. */
+export interface MetricsSync {
+  updated: number;
+  /** Metni aynı olduğu için Instagram'daki karşılığına bağlanan gönderiler. */
+  linked: number;
+  failed: string[];
 }
 
 export type ReviewStatus = 'pending' | 'approved' | 'changes';
@@ -443,6 +455,19 @@ export interface PortalPost {
 export interface PortalView {
   brand: { name: string; logoUrl: string | null };
   posts: PortalPost[];
+  requests: PortalRequest[];
+}
+
+/** Müşterinin portaldan gönderdiği istek ve son durumu. */
+export interface PortalRequest {
+  id: ID;
+  name: string;
+  title: string;
+  body: string;
+  /** İstenen gün, YYYY-AA-GG. */
+  date: string | null;
+  createdAt: string;
+  status: 'received' | 'planned' | 'published';
 }
 
 /** Ekip içi onay: müşteriye gitmeden önce takımdan bir onaylayanın kararı. */

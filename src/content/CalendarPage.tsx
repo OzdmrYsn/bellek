@@ -1,11 +1,13 @@
 import { CalendarArrowDown, CalendarPlus, ChevronLeft, ChevronRight, Download, Plus, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { monthlyQuota, quotaProgress } from '../../shared/quota.ts';
+import { specialDaysBetween } from '../../shared/specialDays.ts';
 import type { Post } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { useCan } from '../lib/auth.ts';
 import { MONTHS_LONG, WEEKDAYS_SHORT, cx, dayKey } from '../lib/format.ts';
-import { keys, queryClient, usePosts } from '../lib/queries.ts';
+import { keys, queryClient, useApp, usePosts } from '../lib/queries.ts';
 import { attempt } from '../lib/store.ts';
 import { PageHeader, PageLoader, PlatformBadge } from '../ui/kit.tsx';
 import { Menu } from '../ui/Popover.tsx';
@@ -80,6 +82,19 @@ export default function CalendarPage() {
     for (const list of map.values()) list.sort((a, b) => (a.scheduledAt ?? '').localeCompare(b.scheduledAt ?? ''));
     return map;
   }, [all]);
+  const special = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof specialDaysBetween>>();
+    for (const day of specialDaysBetween(dayKey(days[0]), dayKey(days[days.length - 1]))) map.set(day.date, [...(map.get(day.date) ?? []), day]);
+    return map;
+  }, [days]);
+  const { entities } = useApp();
+  const quotas = useMemo(() => {
+    const month = `${cursor.year}-${String(cursor.month + 1).padStart(2, '0')}`;
+    return entities.flatMap((brand) => {
+      const quota = brand.type === 'brand' ? monthlyQuota(brand.data) : 0;
+      return quota ? [{ brand, quota, ...quotaProgress(all.filter((post) => post.brandId === brand.id), month, quota) }] : [];
+    });
+  }, [entities, all, cursor]);
   const unscheduled = all.filter((p) => !p.scheduledAt && p.status !== 'published');
 
   const move = (step: number) =>
@@ -178,6 +193,20 @@ export default function CalendarPage() {
             </span>
           )}
         </div>
+        {quotas.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto pb-3" aria-label="Aylık müşteri paketleri">
+            {quotas.map((item) => (
+              <Link
+                key={item.brand.id}
+                to={`/hafiza/${item.brand.id}`}
+                title={`${item.published} yayınlandı, ${item.scheduled} planlı${item.drafts ? `, ${item.drafts} taslak` : ''}`}
+                className={cx('flex-none rounded-full px-2.5 py-0.5 text-[0.8rem] whitespace-nowrap', item.missing ? 'bg-warn-soft text-warn' : 'bg-ok-soft text-ok')}
+              >
+                {item.brand.name} {item.published + item.scheduled}/{item.quota}{item.missing ? ` · ${item.missing} eksik` : ''}
+              </Link>
+            ))}
+          </div>
+        )}
       </PageHeader>
 
       {posts.isLoading ? (
@@ -232,6 +261,15 @@ export default function CalendarPage() {
                         <Plus className="h-3.5 w-3.5" />
                       </button>}
                     </div>
+                    {special.get(key)?.map((day) => (
+                      <span
+                        key={day.name}
+                        title={day.approximate ? `${day.name} (Diyanet takvimiyle bir gün oynayabilir)` : day.name}
+                        className={cx('truncate px-1 text-[0.72rem] font-medium', day.kind === 'memorial' ? 'text-ink-2' : 'text-accent-text')}
+                      >
+                        {day.name}{day.approximate && ' ≈'}
+                      </span>
+                    ))}
                     {list.slice(0, 4).map((post) => (
                       <PostChip key={post.id} post={post} onDragStart={canEdit ? setDragId : null} />
                     ))}
