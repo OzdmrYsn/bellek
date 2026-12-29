@@ -515,6 +515,28 @@ export interface Post {
   deletedAt: string | null;
 }
 
+/** Bu ay paketi dolmayan marka. */
+export interface QuotaBehind {
+  brandId: ID;
+  name: string;
+  quota: number;
+  missing: number;
+}
+
+/** Bugün ekranı: her bölüm yapılacak bir iş türü. */
+export interface TodayView {
+  today: Post[];
+  tomorrow: Post[];
+  overdue: Post[];
+  requests: Post[];
+  changes: Post[];
+  approvals: Post[];
+  waiting: Post[];
+  /** Son sözü müşterinin söylediği yazışmalar. */
+  replies: { post: Post; author: string; body: string; at: string }[];
+  quotas: QuotaBehind[];
+}
+
 // ───────────────────────── Tasarım ─────────────────────────
 
 export interface LayerBase {

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import {
-  BookMarked, Brain, CalendarDays, CornerDownLeft, FileStack, Gift, Hash, Image as ImageIcon, Images, Keyboard, LayoutTemplate, MessageSquare, Newspaper, Plus, Search, Settings,
+  BookMarked, Brain, CalendarDays, CornerDownLeft, FileStack, Gift, Hash, Image as ImageIcon, Images, Keyboard, LayoutTemplate, ListTodo, MessageSquare, Newspaper, Plus, Search, Settings,
   StickyNote, UserRound,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -93,6 +93,7 @@ export function CommandPalette() {
             { key: 'brand', group: 'Eylemler', title: 'Marka ekle', icon: <Brain />, run: go('/hafiza?yeni=brand') },
           ]
         : []),
+      { key: 'today', group: 'Git', title: 'Bugün', icon: <ListTodo />, run: go('/bugun') },
       { key: 'library', group: 'Git', title: 'Kütüphane', icon: <Images />, run: go('/kutuphane') },
       { key: 'memory', group: 'Git', title: 'Hafıza', icon: <Brain />, run: go('/hafiza') },
       { key: 'posts', group: 'Git', title: 'İçerik', icon: <Newspaper />, run: go('/icerik') },

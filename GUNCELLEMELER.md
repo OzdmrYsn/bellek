@@ -2,6 +2,18 @@
 
 Bu dosya `shared/changelog.ts` dosyasından üretilir; uygulamada aynı içerik **Yenilikler** ekranında görünür. Elle düzenlemeyin, `npm run guncellemeler` çalıştırın.
 
+## 2026-12-29 · Bugün ekranı
+
+Günün bütün işleri tek ekranda; Bellek’i günün ilk açışınızda karşınıza bu ekran çıkar.
+
+### Yeni
+
+- **Bugün** — Bugün paylaşılacaklar, tarihi geçenler, yeni müşteri istekleri, yanıt ya da düzeltme bekleyen müşteriler, onay bekleyenler, aylık paketi eksik markalar ve yarının gönderileri bir arada. Metni kopyalayıp paylaşın, “Yayınlandı”ya basın; biten iş listeden düşer. Takımda “Bana atananlar”a süzebilirsiniz. Kısayolu: G, sonra B.
+
+### Düzeltme
+
+- **Yedekten geri yüklerken hata** — Geri yükleme sürerken açılan sayfalar kısa süre hata verebiliyordu; artık veritabanı kesintisiz değişiyor.
+
 ## 2026-12-27 · Özel günler, en iyi saatler, aylık paket ve müşteri istekleri
 
 Ayı planlamak, müşteriye söz verilen gönderi sayısını tutturmak ve müşteriden istek almak kolaylaştı.

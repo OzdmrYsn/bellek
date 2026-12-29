@@ -739,7 +739,19 @@ describe('inceleme bulguları', () => {
     const second = await owner.post<{ url: string }>('/api/calendar/feed');
     await owner.del(`/api/integrations/${temp.data.id}`);
 
+    // Geri dönüş sürerken gelen istekler de yanıt alır; veritabanı arada kapalı görünmez.
+    let finished = false;
+    const failures: number[] = [];
+    const traffic = Array.from({ length: 6 }, async () => {
+      while (!finished) {
+        const { status } = await owner.get('/api/posts');
+        if (status >= 500) failures.push(status);
+      }
+    });
     const restored = await owner.post('/api/backup/restore', { name });
+    finished = true;
+    await Promise.all(traffic);
+    assert.deepEqual(failures, []);
     assert.equal(restored.status, 200, JSON.stringify(restored.data));
     const anon = new Client(server.base);
     assert.equal((await anon.get(new URL(first.data.url).pathname)).status, 404);

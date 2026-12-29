@@ -1,5 +1,5 @@
 import {
-  Brain, CalendarDays, ChartColumn, ChevronsUpDown, Images, LayoutTemplate, LogOut, Menu as MenuIcon, MoreHorizontal, Moon, Newspaper,
+  Brain, CalendarDays, ChartColumn, ChevronsUpDown, Images, LayoutTemplate, ListTodo, LogOut, Menu as MenuIcon, MoreHorizontal, Moon, Newspaper,
   Gift, Pencil, Pin, PinOff, Plus, Search, Settings, ShieldAlert, ShieldCheck, Sparkles, Sun, SunMoon, Trash2, UserRound, Users,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -19,6 +19,7 @@ import { IconButton, Logo, UserAvatar } from '../ui/kit.tsx';
 import { Menu } from '../ui/Popover.tsx';
 
 const NAV = [
+  { to: '/bugun', label: 'Bugün', icon: ListTodo },
   { to: '/', label: 'Stüdyo', icon: Sparkles, match: (path: string) => path === '/' || path.startsWith('/c/') },
   { to: '/hafiza', label: 'Hafıza', icon: Brain },
   { to: '/kutuphane', label: 'Kütüphane', icon: Images },

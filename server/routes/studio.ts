@@ -22,6 +22,7 @@ import {
   assertAssignable, assignPost, campaignItemView, campaignReviewLink, campaignReviewToken, campaignReviewView, closeCampaignReview, closeReview, openCampaignReview, createDesign, createPost, decideReview, deleteDesign, deletePost, getCampaign, getDesign, getPost, getPosts, listCampaigns, listDesigns, listPosts, openReview, renameCampaign, reviewAsset, reviewPostId, reviewView, updateDesign, updatePost, type DesignInput, type PostInput, decideApproval, requestApproval, withdrawApproval,
 } from '../repo/content.ts';
 import { Invalid, NotFound, getEntity } from '../repo/entities.ts';
+import { todayView } from '../repo/today.ts';
 import { syncMetrics } from '../web/metrics.ts';
 import { exportPostsCsv, importPostsCsv } from '../postsCsv.ts';
 import { getAssetRow } from '../storage.ts';
@@ -261,6 +262,11 @@ postRouter.get('/', (req, res) => {
 });
 
 /** Gönderilerin tablo dökümü (Excel ve E-Tablolar açar). */
+/** Bugün ekranı: günün paylaşımları ve bekleyen işler. */
+postRouter.get('/today', (_req, res) => {
+  res.json(todayView());
+});
+
 postRouter.get('/export.csv', (req, res) => {
   const proto = req.headers['x-forwarded-proto'] === 'https' || req.secure ? 'https' : 'http';
   const csv = exportPostsCsv(

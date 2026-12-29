@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useRef } from 'react';
 import { Navigate, Route, Routes, matchPath, useLocation, useNavigate } from 'react-router';
 import { InviteScreen, SetupScreen, Splash, WelcomeScreen } from './auth/AuthScreens.tsx';
 import { HomePage, LoginScreen } from './auth/Home.tsx';
@@ -12,6 +12,7 @@ import { rememberAccount } from './lib/accounts.ts';
 import { authKey, useAuth } from './lib/auth.ts';
 import { useLive } from './lib/live.ts';
 import { useBootstrap } from './lib/queries.ts';
+import { dayKey } from './lib/format.ts';
 import { applyTheme, useUI } from './lib/store.ts';
 import { AssetPickerHost } from './library/AssetPicker.tsx';
 import { LibraryPage } from './library/LibraryPage.tsx';
@@ -25,6 +26,7 @@ import { StudioPage } from './studio/StudioPage.tsx';
 import { ConfirmHost } from './ui/Dialog.tsx';
 import { PageLoader, Spinner, Toasts } from './ui/kit.tsx';
 
+const TodayPage = lazy(() => import('./content/TodayPage.tsx'));
 const CalendarPage = lazy(() => import('./content/CalendarPage.tsx'));
 const DesignsPage = lazy(() => import('./design/DesignsPage.tsx'));
 const DesignEditorPage = lazy(() => import('./design/DesignEditor.tsx'));
@@ -55,6 +57,7 @@ export function App() {
 function Studio() {
   const client = useQueryClient();
   const location = useLocation();
+  const navigate = useNavigate();
   const theme = useUI((state) => state.theme);
   const auth = useAuth();
   const user = auth.data?.user ?? null;
@@ -71,6 +74,24 @@ function Studio() {
   useEffect(() => {
     if (remembered) void rememberAccount(remembered);
   }, [remembered?.id, remembered?.name, remembered?.avatarUrl]);
+
+  // Günün ilk açılışı Bugün ekranıyla başlar; sonra "/" yine Stüdyo'dur. Markası olmayan yeni
+  // kurulumda gösterilecek iş yoktur, Stüdyo açılır.
+  const opened = useRef(false);
+  const ready = allowed && !!boot.data;
+  useEffect(() => {
+    if (!ready || opened.current) return;
+    opened.current = true;
+    if (location.pathname !== '/' || !boot.data?.entities.some((entity) => entity.type === 'brand')) return;
+    try {
+      const today = dayKey(new Date());
+      if (localStorage.getItem('bellek:bugun') === today) return;
+      localStorage.setItem('bellek:bugun', today);
+      navigate('/bugun', { replace: true });
+    } catch {
+      // Saklama kapalıysa her açılışta yönlendirmek yerine Stüdyo'da kalınır.
+    }
+  }, [ready]);
 
   // Oturum sonradan düşerse (süresi doldu, hesap kapatıldı) giriş ekranına dön.
   useEffect(() => {
@@ -146,6 +167,7 @@ function Studio() {
           <Route path="icerik" element={<PostsPage />} />
           <Route path="icerik/:id" element={<PostEditorRoute />} />
           <Route path="sonuclar" element={<Suspense fallback={<PageLoader />}><ResultsPage /></Suspense>} />
+          <Route path="bugun" element={<Suspense fallback={<PageLoader />}><TodayPage /></Suspense>} />
           <Route path="takvim" element={<Suspense fallback={<PageLoader />}><CalendarPage /></Suspense>} />
           <Route path="tasarim" element={<Suspense fallback={<PageLoader />}><DesignsPage /></Suspense>} />
           <Route path="tasarim/:id" element={<Suspense fallback={<PageLoader />}><DesignEditorPage /></Suspense>} />

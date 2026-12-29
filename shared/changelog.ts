@@ -29,6 +29,26 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-29-bugun-ekrani',
+    date: '2026-12-29',
+    title: 'Bugün ekranı',
+    summary: 'Günün bütün işleri tek ekranda; Bellek’i günün ilk açışınızda karşınıza bu ekran çıkar.',
+    items: [
+      {
+        kind: 'new',
+        title: 'Bugün',
+        body: 'Bugün paylaşılacaklar, tarihi geçenler, yeni müşteri istekleri, yanıt ya da düzeltme bekleyen müşteriler, onay bekleyenler, aylık paketi eksik markalar ve yarının gönderileri bir arada. Metni kopyalayıp paylaşın, “Yayınlandı”ya basın; biten iş listeden düşer. Takımda “Bana atananlar”a süzebilirsiniz. Kısayolu: G, sonra B.',
+        link: '/bugun',
+      },
+      {
+        kind: 'fixed',
+        title: 'Yedekten geri yüklerken hata',
+        body: 'Geri yükleme sürerken açılan sayfalar kısa süre hata verebiliyordu; artık veritabanı kesintisiz değişiyor.',
+        link: '/ayarlar/veri',
+      },
+    ],
+  },
+  {
     id: '2026-12-27-planlama-ve-musteri-istekleri',
     date: '2026-12-27',
     title: 'Özel günler, en iyi saatler, aylık paket ve müşteri istekleri',

@@ -186,6 +186,7 @@ function handle(event: ServerEvent): void {
       return;
     case 'entity.changed':
       appChanged();
+      void queryClient.invalidateQueries({ queryKey: ['posts', 'today'] });
       void queryClient.invalidateQueries({ queryKey: keys.entity(event.entityId) });
       void queryClient.invalidateQueries({ queryKey: ['unused'] });
       return;

@@ -7,6 +7,7 @@ const MOD = MAC ? '⌘' : 'Ctrl';
 
 /** "G" ardından basılan harfin götürdüğü sayfa. */
 const GO_TO: Record<string, { path: string; label: string }> = {
+  b: { path: '/bugun', label: 'Bugün' },
   s: { path: '/', label: 'Stüdyo' },
   h: { path: '/hafiza', label: 'Hafıza' },
   k: { path: '/kutuphane', label: 'Kütüphane' },

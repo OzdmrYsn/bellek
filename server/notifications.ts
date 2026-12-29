@@ -1,7 +1,6 @@
 import { cleanMuted, isMutable } from '../shared/notificationPrefs.ts';
 import { can, type Permission } from '../shared/permissions.ts';
 import { getPlatform } from '../shared/platforms.ts';
-import { monthlyQuota, quotaProgress } from '../shared/quota.ts';
 import { checkReadiness } from '../shared/readiness.ts';
 import { monthKey as reportMonthKey, monthLabel, monthRange } from '../shared/report.ts';
 import type { AppNotification, Job, NotificationKind, NotificationList, PostReview } from '../shared/types.ts';
@@ -11,6 +10,7 @@ import { emit } from './events.ts';
 import { triggerIntegrationEvent } from './integrations.ts';
 import { competitorDigest } from './repo/competitors.ts';
 import { getPost } from './repo/content.ts';
+import { quotasBehind } from './repo/today.ts';
 import { getSettings, memberLimit, monthSpend, onUsageLogged, readSetting, writeSetting } from './settings.ts';
 
 // Kişiye özel bildirimler: müşteri kararı, yarıda kalan ya da biten uzun üretimler,
@@ -533,20 +533,8 @@ function joinDays(days: Date[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ve ${names[names.length - 1]}`;
 }
 
-/** Aylık paketi bu ay henüz dolmayan markalar. */
 function quotaShort(date: Date): string | null {
-  const month = reportMonthKey(date);
-  const { start, end } = monthRange(month);
-  const behind = all<Row>(`SELECT id, name, data FROM entities WHERE type = 'brand' AND deleted_at IS NULL ORDER BY name`).flatMap((brand) => {
-    const quota = monthlyQuota(parseJson<{ monthlyPosts?: unknown }>(brand.data, {}));
-    if (!quota) return [];
-    const posts = all<Row>(
-      `SELECT status, scheduled_at, updated_at FROM posts WHERE brand_id = ? AND deleted_at IS NULL AND COALESCE(scheduled_at, updated_at) >= ? AND COALESCE(scheduled_at, updated_at) < ?`,
-      brand.id, start.toISOString(), end.toISOString(),
-    ).map((row) => ({ status: String(row.status), scheduledAt: (row.scheduled_at as string | null) ?? null, updatedAt: String(row.updated_at) }));
-    const { missing } = quotaProgress(posts, month, quota);
-    return missing ? [`${brand.name} ${missing}`] : [];
-  });
+  const behind = quotasBehind(date).map((item) => `${item.name} ${item.missing}`);
   return behind.length ? `Bu ayın paketinde eksik gönderi: ${behind.slice(0, 5).join(', ')}${behind.length > 5 ? ` ve ${behind.length - 5} marka daha` : ''}.` : null;
 }
 

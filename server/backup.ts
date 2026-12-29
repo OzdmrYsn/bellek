@@ -219,6 +219,15 @@ function assertSqlite(file: string): void {
 
 export async function swapDatabase(source: string, reason: string): Promise<void> {
   assertSqlite(source);
+  // Uzun süren kopyalama veritabanı açıkken biter. Buradan yeniden açılana kadar araya `await`
+  // girmez; girseydi o sırada gelen istekler ve zamanlayıcılar "veritabanı açık değil" hatası alırdı.
+  const incoming = `${paths.db}.gelen`;
+  try {
+    await fsp.copyFile(source, incoming);
+  } catch (error) {
+    await fsp.rm(incoming, { force: true });
+    throw error;
+  }
   // Önce şimdiki hâlin kopyasını al: geri yükleme de geri alınabilir olmalı.
   const safety = path.join(paths.backups, `bellek-${stamp()}-${reason}.db`);
   snapshotTo(safety);
@@ -228,10 +237,10 @@ export async function swapDatabase(source: string, reason: string): Promise<void
   const driveState = readSetting<Record<string, unknown> | null>(DRIVE_BACKUP_KEY, null);
   closeDb();
   try {
-    for (const suffix of ['', '-wal', '-shm']) await fsp.rm(paths.db + suffix, { force: true });
-    await fsp.copyFile(source, paths.db);
+    for (const suffix of ['-wal', '-shm']) fs.rmSync(paths.db + suffix, { force: true });
+    fs.renameSync(incoming, paths.db);
   } catch (error) {
-    await fsp.copyFile(safety, paths.db);
+    fs.copyFileSync(safety, paths.db);
     throw error;
   } finally {
     openDb();
